@@ -1,9 +1,10 @@
 /**
  * 主佈局元件
- * 版本: v3.7
- * 日期: 2026-09-07
+ * 版本: v3.8
+ * 日期: 2026-11-23
  * 檔案: src/components/Layout.jsx
  *
+ * v3.8：案件篩選中多一顆「📈 時間軸」→ /project-timeline?project=<id>
  * v3.7：QuickAddBar 加 AI 校正鈕 —— 安卓鍵盤語音會把行話聽成別字
  *       （更換硬碟→吸收硬碟），按 ✨ 丟 /api/fix-text 修回來。
  *       只修字，欄位仍由 quickParse 從修好的句子重算
@@ -25,7 +26,7 @@
  */
 
 import { useState, useEffect, useRef, useMemo } from 'react'
-import { Outlet, useLocation } from 'react-router-dom'
+import { Outlet, useLocation, Link } from 'react-router-dom'
 import useSWR from 'swr'
 import toast from 'react-hot-toast'
 import { format } from 'date-fns'
@@ -200,8 +201,12 @@ function ProjectBar() {
         </button>
         <div className="flex items-center gap-2 flex-shrink-0">
           {filterProjectId && (
-            <button onClick={() => handleProjectClick(filterProjectId)}
-              className="text-xs text-blue-500 hover:text-blue-700 transition-colors">✕ 取消篩選</button>
+            <>
+              <Link to={`/project-timeline?project=${filterProjectId}`}
+                className="text-xs text-blue-500 hover:text-blue-700 transition-colors">📈 時間軸</Link>
+              <button onClick={() => handleProjectClick(filterProjectId)}
+                className="text-xs text-blue-500 hover:text-blue-700 transition-colors">✕ 取消篩選</button>
+            </>
           )}
           <button onClick={() => setShowVisibilityModal(true)}
             className="text-xs px-2.5 py-1 bg-gray-100 text-gray-600 rounded-lg hover:bg-gray-200 transition-colors"

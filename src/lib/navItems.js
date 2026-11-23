@@ -1,7 +1,7 @@
 /**
  * 導航項目定義
- * 版本: v1.0
- * 日期: 2026-08-24
+ * 版本: v1.1
+ * 日期: 2026-11-23
  * 檔案: src/lib/navItems.js
  *
  * 從 Sidebar.jsx 抽出 — Sidebar 與 Layout 手機頂欄共用。
@@ -11,6 +11,7 @@
 /* ── 外勤管理 ── */
 export const FIELD_NAV_ITEMS = [
   { path: '/',                    label: '工作總覽',   icon: '📋' },
+  { path: '/project-timeline',    label: '專案時間軸', icon: '📈' },
   { path: '/clients',             label: '客戶管理',   icon: '👥' },
   { path: '/devices',             label: '設備管理',   icon: '📷' },
   { path: '/maintenance',         label: '定期維護',   icon: '🔬' },

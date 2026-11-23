@@ -1,9 +1,10 @@
 /**
  * 送修單管理頁面
- * 版本: v1.2
- * 日期: 2026-03-25
+ * 版本: v1.3
+ * 日期: 2026-11-23
  * 檔案: src/pages/RepairOrderList.jsx
  *
+ * v1.3：快速填入 — 原因/備註出現常用+最近片語, 單位/型號/附圖說明改成可選下拉
  * v1.2：送修型號預設「移動攝影模組 Dj1208」+ 附圖說明文字 + 輸出帶附圖
  * v1.1：加入 PDF/圖片 輸出功能
  * v1.0：初版
@@ -22,6 +23,7 @@ import { getClients } from '../api/clients'
 import { uploadFile, deleteFile, parseAttachments, stringifyAttachments } from '../api/storage'
 import { useAuth } from '../contexts/AuthContext'
 import RepairOrderReport from '../components/RepairOrderReport'
+import QuickPhrases, { PhraseDatalist } from '../components/QuickPhrases'
 import { exportMaintenance } from '../utils/exportMaintenance'
 
 /* ========== 主元件 ========== */
@@ -179,6 +181,7 @@ export default function RepairOrderList() {
           order={editingOrder}
           iroadDevices={iroadDevices}
           clientMap={clientMap}
+          allOrders={orders}
           onClose={handleModalClose}
         />
       )}
@@ -238,6 +241,7 @@ function ExportDialog({ onExport, onClose }) {
    ================================================================ */
 
 const DEFAULT_MODEL = '移動攝影模組 Dj1208'
+const MODEL_PRESETS = [DEFAULT_MODEL]
 
 const EMPTY_FORM = {
   device_id: '',
@@ -249,8 +253,18 @@ const EMPTY_FORM = {
   notes: '',
 }
 
-function RepairOrderModal({ order, iroadDevices, clientMap, onClose }) {
+function RepairOrderModal({ order, iroadDevices, clientMap, allOrders, onClose }) {
   const isEdit = !!order
+
+  // 快速填入 (v1.3)：歷史送修單由新到舊
+  const phrases = useMemo(() => {
+    const hist = [...(allOrders || [])].sort((a, b) => (b.repair_date || '').localeCompare(a.repair_date || ''))
+    const pick = (k) => hist.map((o) => o[k]).filter(Boolean)
+    return {
+      reason: pick('reason'), notes: pick('notes'), client: pick('client_name'), model: pick('model_name'),
+      caption: hist.flatMap((o) => parseAttachments(o.attachments).map((a) => a.caption)).filter(Boolean),
+    }
+  }, [allOrders])
   const [form, setForm] = useState(() => {
     if (isEdit) {
       return {
@@ -424,6 +438,7 @@ function RepairOrderModal({ order, iroadDevices, clientMap, onClose }) {
             <label className="block text-sm font-medium text-gray-700 mb-1">送修單位</label>
             <input type="text" value={form.client_name}
               onChange={(e) => handleChange('client_name', e.target.value)}
+              list="repair-client-list"
               placeholder="客戶名稱 + 補充（如 宏錩工程有限公司-水利局）"
               className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
@@ -434,8 +449,11 @@ function RepairOrderModal({ order, iroadDevices, clientMap, onClose }) {
             <label className="block text-sm font-medium text-gray-700 mb-1">送修型號</label>
             <input type="text" value={form.model_name}
               onChange={(e) => handleChange('model_name', e.target.value)}
+              list="repair-model-list"
               className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
+            <PhraseDatalist id="repair-client-list" texts={phrases.client} />
+            <PhraseDatalist id="repair-model-list" texts={phrases.model} presets={MODEL_PRESETS} />
           </div>
 
           {/* 送修原因 */}
@@ -447,6 +465,7 @@ function RepairOrderModal({ order, iroadDevices, clientMap, onClose }) {
               placeholder="如 韌體異常導致通訊不穩，更換備品請工廠排查原因。"
               className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
             />
+            <QuickPhrases texts={phrases.reason} value={form.reason} onChange={(v) => handleChange('reason', v)} />
           </div>
 
           {/* 備註 */}
@@ -457,6 +476,7 @@ function RepairOrderModal({ order, iroadDevices, clientMap, onClose }) {
               rows={2}
               className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
             />
+            <QuickPhrases texts={phrases.notes} value={form.notes} onChange={(v) => handleChange('notes', v)} />
           </div>
 
           {/* 附圖 ★ v1.2：每張圖加說明文字輸入 */}
@@ -482,6 +502,7 @@ function RepairOrderModal({ order, iroadDevices, clientMap, onClose }) {
                       <input type="text" value={att.caption || ''}
                         onChange={(e) => handleCaptionChange(idx, e.target.value)}
                         placeholder="輸入說明文字..."
+                        list="repair-caption-list"
                         className="w-full px-2 py-1.5 border border-gray-200 rounded text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
                       />
                     </div>
@@ -490,6 +511,7 @@ function RepairOrderModal({ order, iroadDevices, clientMap, onClose }) {
               </div>
             )}
 
+            <PhraseDatalist id="repair-caption-list" texts={phrases.caption} />
             <button onClick={() => fileRef.current?.click()} disabled={uploading}
               className="px-4 py-2 border border-dashed border-gray-300 rounded-lg text-sm text-gray-500 hover:border-blue-400 hover:text-blue-500 transition-colors disabled:opacity-50"
             >

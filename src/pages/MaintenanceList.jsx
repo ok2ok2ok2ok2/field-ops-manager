@@ -1,9 +1,10 @@
 /**
  * 維護記錄頁面 — 地動儀系統現場維護表
- * 版本: v1.8
- * 日期: 2026-11-02
+ * 版本: v1.9
+ * 日期: 2026-11-23
  * 檔案: src/pages/MaintenanceList.jsx
  *
+ * v1.9 變更：快速填入 — 狀態欄改可選下拉(歷史值+正常), 備註下方出現常用/最近片語
  * v1.8 變更：1) 批次上傳照片 2) 沿用上次(狀態檢查+簽名) 3) 全部填正常 4) 記住輸出設定
  *
  * v1.7 變更：
@@ -15,7 +16,7 @@
  * v1.1 變更：移除設備選擇，站名改 datalist 自動補全
  */
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import useSWR from 'swr'
 import toast from 'react-hot-toast'
@@ -25,6 +26,7 @@ import {
   uploadMaintenancePhoto, deleteMaintenancePhoto, uploadSignatureImage, getStationNames,
 } from '../api/maintenanceRecords'
 import ImageCropper from '../components/ImageCropper'
+import QuickPhrases, { PhraseDatalist } from '../components/QuickPhrases'
 import MaintenanceReport from '../components/MaintenanceReport'
 import { exportMaintenance } from '../utils/exportMaintenance'
 import { assignFilesToSlots, shrinkImage } from '../lib/photoBatch'
@@ -41,6 +43,8 @@ const STATUS_FIELDS = [
   { key: 'sftp',           label: 'SFTP 架構' },
   { key: 'seedlink',       label: 'seedlink 即時地動數據回傳' },
 ]
+
+const STATUS_PRESETS = ['正常']   // 下拉一定有「正常」
 
 /**
  * PHOTO_SLOTS：每格一張 (key/label)；地動儀水平、方位 為雙直式 (multi)
@@ -314,6 +318,14 @@ function ExportDialog({ record, onClose }) {
 
 function MaintenanceModal({ record, allRecords, onClose }) {
   const isEdit = !!record
+
+  // 快速填入：從歷史紀錄算常用／最近 (v1.9)
+  const statusTexts = useMemo(() => {
+    const m = {}
+    for (const sf of STATUS_FIELDS) m[sf.key] = (allRecords || []).map((r) => r.status_fields?.[sf.key]).filter(Boolean)
+    return m
+  }, [allRecords])
+  const notesTexts = useMemo(() => (allRecords || []).map((r) => r.notes).filter(Boolean), [allRecords])
 
   const [form, setForm] = useState({
     station_name: '',
@@ -617,8 +629,10 @@ function MaintenanceModal({ record, allRecords, onClose }) {
                     <label className="text-xs text-gray-500 block mb-1 truncate" title={sf.label}>{sf.label}</label>
                     <input type="text" value={form.status_fields[sf.key] || ''}
                       onChange={(e) => handleStatusChange(sf.key, e.target.value)}
+                      list={`status-list-${sf.key}`}
                       placeholder="正常"
                       className="w-full px-2 py-1.5 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                    <PhraseDatalist id={`status-list-${sf.key}`} texts={statusTexts[sf.key]} presets={STATUS_PRESETS} />
                   </div>
                 ))}
               </div>
@@ -677,6 +691,7 @@ function MaintenanceModal({ record, allRecords, onClose }) {
               <textarea value={form.notes} rows={3} onChange={(e) => handleChange('notes', e.target.value)}
                 placeholder="補充說明..."
                 className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none" />
+              <QuickPhrases texts={notesTexts} value={form.notes} onChange={(v) => handleChange('notes', v)} />
             </div>
 
           </div>

@@ -28,6 +28,7 @@ import RepairOrderList from './pages/RepairOrderList'
 import IframePage from './pages/IframePage'
 import MonthlyReport from './pages/MonthlyReport'
 import VoiceCapture from './pages/VoiceCapture'
+import ProjectTimeline from './pages/ProjectTimeline'
 
 export default function App() {
   return (
@@ -48,6 +49,7 @@ export default function App() {
           <Route element={<ProtectedRoute />}>
             <Route element={<Layout />}>
               <Route path="/" element={<WorkDashboard />} />
+              <Route path="/project-timeline" element={<ProjectTimeline />} />
               <Route path="/clients" element={<ClientList />} />
               <Route path="/devices" element={<DeviceList />} />
               <Route path="/maintenance" element={<MaintenanceList />} />
