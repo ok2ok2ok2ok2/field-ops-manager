@@ -1,9 +1,10 @@
 /**
  * 專案時間軸 — 選一個案件，看它的工作項目與送修依時間排成流程
- * 版本: v1.0
+ * 版本: v1.1
  * 日期: 2026-11-23
  * 檔案: src/pages/ProjectTimeline.jsx
  *
+ * v1.1：直式清單改成水平主軸（上下交錯事件框、月份展開/收合）→ HorizontalTimeline
  * 資料來源（全部讀本機 IndexedDB，不多打 API）：
  *  - work_items：沿用 WorkContext.allWorkItems（跟工作總覽同一份，👤我的/👥全員 一起切換）
  *    日期 = 所屬日誌日期 → 到期日 → 建立日
@@ -14,12 +15,12 @@
 import { useMemo } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import useSWR from 'swr'
-import { format, parseISO, differenceInCalendarDays } from 'date-fns'
-import { zhTW } from 'date-fns/locale'
+import { parseISO, differenceInCalendarDays } from 'date-fns'
 import { useWork } from '../contexts/WorkContext'
 import { getProjectDevices } from '../api/projects'
 import { getRepairOrders, getAllUsersRepairOrders } from '../api/repairOrders'
 import db from '../lib/offlineDb'
+import HorizontalTimeline from '../components/HorizontalTimeline'
 
 const STATUS_STYLE = {
   '待處理': { dot: 'bg-gray-400',   chip: 'bg-gray-100 text-gray-600' },
@@ -43,7 +44,7 @@ function lastDateOf(items) {
 export default function ProjectTimeline() {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
-  const { projects, allWorkItems, teamMode, userNameMap, PROJECT_TYPE_ICON, setFilterProjectId } = useWork()
+  const { projects, allWorkItems, teamMode, PROJECT_TYPE_ICON, setFilterProjectId } = useWork()
   const projectId = params.get('project') || ''
   const project = projects.find((p) => p.id === projectId)
 
@@ -91,20 +92,6 @@ export default function ProjectTimeline() {
       return ev.filter((e) => e.date).sort((a, b) => b.date.localeCompare(a.date))
     },
   )
-
-  // 依月 → 日分組
-  const grouped = useMemo(() => {
-    const months = []
-    for (const e of events || []) {
-      const mk = e.date.slice(0, 7)
-      let m = months[months.length - 1]
-      if (!m || m.key !== mk) { m = { key: mk, days: [] }; months.push(m) }
-      let d = m.days[m.days.length - 1]
-      if (!d || d.date !== e.date) { d = { date: e.date, items: [] }; m.days.push(d) }
-      d.items.push(e)
-    }
-    return months
-  }, [events])
 
   const counts = useMemo(() => {
     const c = {}
@@ -170,38 +157,7 @@ export default function ProjectTimeline() {
 
             {events && events.length === 0 && <p className="text-sm text-gray-400">這個案件還沒有工作項目或送修紀錄</p>}
 
-            {grouped.map((m) => (
-              <section key={m.key} className="mb-6">
-                <h3 className="text-xs font-bold text-gray-500 mb-2 sticky top-0 bg-gray-50/90 py-1 z-10">
-                  {format(parseISO(`${m.key}-01`), 'yyyy 年 M 月', { locale: zhTW })}
-                </h3>
-                <ol className="relative border-l-2 border-gray-200 ml-2">
-                  {m.days.map((d) => (
-                    <li key={d.date} className="ml-5 mb-4">
-                      <span className="absolute -left-[7px] mt-1.5 w-3 h-3 rounded-full bg-white border-2 border-gray-300" />
-                      <div className="text-xs text-gray-500 mb-1">
-                        {format(parseISO(d.date), 'M/d（EEEEE）', { locale: zhTW })}
-                      </div>
-                      <div className="space-y-1.5">
-                        {d.items.map((e) => (
-                          <div key={e.key} className="bg-white border border-gray-100 rounded-lg px-3 py-2 shadow-sm">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className={`w-2 h-2 rounded-full flex-shrink-0 ${STATUS_STYLE[e.status]?.dot || 'bg-gray-300'}`} />
-                              <span className="text-sm text-gray-800 truncate">{e.title}</span>
-                              <span className={`ml-auto flex-shrink-0 text-[11px] px-1.5 py-0.5 rounded ${STATUS_STYLE[e.status]?.chip || ''}`}>{e.status}</span>
-                            </div>
-                            {e.desc && <p className="text-xs text-gray-500 mt-1 whitespace-pre-wrap line-clamp-3">{e.desc}</p>}
-                            <p className="text-[11px] text-gray-300 mt-1">
-                              {e.via}{teamMode && e.who && userNameMap[e.who] ? ` · ${userNameMap[e.who]}` : ''}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-              </section>
-            ))}
+            {events && events.length > 0 && <HorizontalTimeline key={projectId} events={events} />}
           </>
         )}
       </main>
