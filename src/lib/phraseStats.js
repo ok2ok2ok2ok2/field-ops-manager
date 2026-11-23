@@ -1,19 +1,34 @@
 /**
  * 常用／最近文字統計 — 給表單快速填入用
- * 版本: v1.0
+ * 版本: v1.1
  * 日期: 2026-11-23
  * 檔案: src/lib/phraseStats.js
  *
  * 不開新表：直接從已載入的歷史紀錄算，跨裝置自然同步。
+ * v1.1：片段先正規化（去編號、中文旁空白、句尾標點）再統計，寫法小差異合併
  * 長文字以「換行」與「；」切成片段再統計，這樣「A；B」的兩段都能各自被點選。
  */
+
+/**
+ * 正規化單一片段，讓寫法小差異合併成同一個選項：
+ * 去掉開頭編號（1. 2、 3) ）、中文旁的空白、句尾標點。
+ * 例：「1.更換電池 *2」「更換電池*2。」→「更換電池*2」
+ */
+export function normalizePhrase(s) {
+  return (s || '')
+    .trim()
+    .replace(/^\d+\s*[.．、)）]\s*/, '')
+    .replace(/\s+(?=[^A-Za-z0-9\s])|(?<=[^A-Za-z0-9\s])\s+/g, '')
+    .replace(/[。．.，,、]+$/, '')
+    .trim()
+}
 
 /** 把一段文字切成可重用的片段 */
 export function splitPhrases(text) {
   if (!text || typeof text !== 'string') return []
   return text
     .split(/[\n；;]+/)
-    .map((s) => s.trim())
+    .map(normalizePhrase)
     .filter((s) => s.length > 0 && s.length <= 120)
 }
 
