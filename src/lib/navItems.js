@@ -39,7 +39,7 @@ export const MONITOR_NAV_ITEMS = [
 
 /* ── 獨立項目 ── */
 export const STANDALONE_NAV_ITEMS = [
-  { path: '/monitor?page=website-monitor', label: '站點警報', icon: '🚨' },
+  // 站點警報 (website-monitor) 2026-11-23 移除：用不到了；Vercel env 保留給其他網頁
 ]
 
 /* 給 Layout 手機頂欄查目前頁面標題用 */

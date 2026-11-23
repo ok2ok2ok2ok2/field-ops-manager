@@ -1,9 +1,10 @@
 /**
  * 通用 iframe 嵌入頁面
- * 版本: v1.2
- * 日期: 2026-04-07
+ * 版本: v1.3
+ * 日期: 2026-11-23
  * 檔案: src/pages/IframePage.jsx
  *
+ * v1.3：移除 website-monitor（站點警報）
  * v1.2：移除外層滾動容器，避免雙重滾動條；iframe 直接撐滿主區域
  * v1.1：隱藏滾動條但保留滾動功能
  * v1.0：初版
@@ -20,7 +21,6 @@ const IFRAME_MAP = {
   'server-alerts':   { url: 'https://station-check.vercel.app/alerts.html',   title: '提醒規則' },
   'server-report':   { url: 'https://station-check.vercel.app/report.html',   title: '客戶報表' },
   'customers':       { url: 'https://station-check.vercel.app/customers.html', title: '客戶推播設定' },
-  'website-monitor': { url: 'https://website-monitor-rho.vercel.app/',        title: '站點警報' },
 }
 
 export default function IframePage() {

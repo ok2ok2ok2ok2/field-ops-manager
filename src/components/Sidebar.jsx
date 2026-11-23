@@ -1,9 +1,10 @@
 /**
  * 收縮式側邊導航欄
- * 版本: v7.7
- * 日期: 2026-11-04
+ * 版本: v7.8
+ * 日期: 2026-11-23
  * 檔案: src/components/Sidebar.jsx
  *
+ * v7.8：站點警報移除後，獨立項目區沒東西時分隔線一起隱藏
  * v7.7：底部加 🔑 變更密碼（原本整個系統沒有改密碼的地方）
  * v7.6：抽屜高度改 h-dvh，底部使用者列不會被手機網址列蓋掉
  * v7.5：hover 改用 pointerType 判斷（觸控筆電也不會卡開）；logo 一律可點擊固定展開
@@ -349,10 +350,8 @@ export default function Sidebar({ mobileOpen = false, onClose }) {
             />
           ))}
 
-          {/* 分隔線 */}
-          <div className="my-3 mx-4 border-t border-white/10" />
-
-          {/* 站點警報 — 獨立項目 */}
+          {/* 分隔線 + 獨立項目（目前沒有項目就整段不顯示） */}
+          {STANDALONE_NAV_ITEMS.length > 0 && <div className="my-3 mx-4 border-t border-white/10" />}
           {STANDALONE_NAV_ITEMS.map((item) => (
             <NavItem
               key={item.path}
