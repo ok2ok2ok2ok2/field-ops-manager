@@ -1,9 +1,10 @@
 /**
  * 特休紀錄 — 每年天數、請假時數、剩餘
- * 版本: v1.2
+ * 版本: v1.3
  * 日期: 2026-12-07
  * 檔案: src/pages/LeaveRecords.jsx
  *
+ * v1.3：沒填總數的年度依到職日自動算（標「自動計算」，按修改可覆寫）
  * v1.2：每年特休總數改填小時（含遞延）
  * v1.1：底部加離職試算（LeaveSettlement）
  * 資料表：files/leave_tables.sql（leave_quotas / leave_records），直接打 supabase。
@@ -15,9 +16,9 @@ import useSWR from 'swr'
 import toast from 'react-hot-toast'
 import { useAuth } from '../contexts/AuthContext'
 import LeaveSettlement from '../components/LeaveSettlement'
-import { getQuotas, saveQuota, getLeaveRecords, saveLeaveRecord, deleteLeaveRecord } from '../api/leave'
+import { getHireDate, getQuotas, saveQuota, deleteQuota, getLeaveRecords, saveLeaveRecord, deleteLeaveRecord } from '../api/leave'
 import {
-  START_YEAR, PRESETS, leaveHours, quotaHours, summarize, fmtHours, fmtDays, findOverlap, HOURS_PER_DAY,
+  START_YEAR, PRESETS, leaveHours, quotaHours, calendarYearHours, summarize, fmtHours, fmtDays, findOverlap, HOURS_PER_DAY,
 } from '../lib/leave'
 
 const WEEK = ['日', '一', '二', '三', '四', '五', '六']
@@ -73,7 +74,11 @@ export default function LeaveRecords() {
     uid ? ['leave-records', uid, year] : null, () => getLeaveRecords(year))
 
   const loadErr = qErr || rErr
-  const totalH = quotas ? quotaHours(quotas, year) : null
+  // 同一個 SWR key 跟 LeaveSettlement 共用快取
+  const { data: hire } = useSWR(uid ? ['leave-hire', uid] : null, getHireDate)
+  const manualH = quotas ? quotaHours(quotas, year) : null
+  const autoH = manualH === null && hire ? calendarYearHours(hire, year) : null
+  const totalH = quotas ? (manualH ?? autoH) : null
   const sum = useMemo(() => (totalH === null ? null : summarize(totalH, records || [])), [totalH, records])
   const hours = leaveHours(form.start_time, form.end_time)
 
@@ -110,6 +115,20 @@ export default function LeaveRecords() {
       toast.success('已儲存特休時數')
     } catch (err) {
       toast.error('儲存失敗：' + errText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function resetQuota() {
+    setBusy(true)
+    try {
+      await deleteQuota(year)
+      await mutQ()
+      setEditQuota(false)
+      toast.success('已改回依到職日自動計算')
+    } catch (err) {
+      toast.error('失敗：' + errText(err))
     } finally {
       setBusy(false)
     }
@@ -184,7 +203,8 @@ export default function LeaveRecords() {
 
       {!loadErr && quotas && totalH === null && (
         <form onSubmit={submitQuota} className={`${card} space-y-3`}>
-          <p className="text-sm text-gray-700">尚未設定 {year} 年特休時數（含上一年遞延；10 天 = 80 小時）</p>
+          <p className="text-sm text-gray-700">尚未設定 {year} 年特休時數（含上一年遞延；10 天 = 80 小時）。
+            在最下面「離職試算」填到職日，就會依勞基法自動算出來。</p>
           <div className="flex items-center gap-2">
             <input type="number" min="0" max="999.5" step="0.5" value={quotaInput}
               onChange={(e) => setQuotaInput(e.target.value)} className={`${input} w-28`} />
@@ -203,6 +223,12 @@ export default function LeaveRecords() {
               <HoursBig h={sum.total} />
               <button onClick={() => { setQuotaInput(String(totalH)); setEditQuota((v) => !v) }}
                 className="text-xs text-blue-600 mt-1">修改</button>
+              {autoH !== null && <div className="text-[11px] text-amber-600">依到職日自動計算</div>}
+              {manualH !== null && hire && (
+                <button onClick={resetQuota} disabled={busy}
+                  className="block text-[11px] text-gray-400 hover:text-gray-600 disabled:opacity-50">
+                  改回自動（{calendarYearHours(hire, year)} 小時）</button>
+              )}
             </div>
             <div className={card}>
               <div className="text-xs text-gray-500">已請</div>

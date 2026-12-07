@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { leaveHours, quotaHours, summarize, fmtHours, fmtDays, findOverlap, PRESETS,
-  lawDays, addMonthsStr, anniversaryPeriod, settleOnLeave } from '../src/lib/leave.js'
+  lawDays, addMonthsStr, anniversaryPeriod, settleOnLeave, calendarYearHours } from '../src/lib/leave.js'
 
 test('leaveHours 範例', () => {
   assert.equal(leaveHours('08:30', '17:30'), 8)
@@ -27,14 +27,30 @@ test('PRESETS 時數', () => {
   assert.deepEqual(PRESETS.map((p) => leaveHours(p.start, p.end)), [8, 3.5, 4.5])
 })
 
-test('quotaHours 沿用到改為止、小時優先、舊資料 days×8', () => {
+test('quotaHours 只認當年、小時優先、舊資料 days×8、不沿用前一年', () => {
   const q = [{ year: 2026, days: null, total_hours: '69.0' }, { year: 2027, days: 10, total_hours: null }, { year: 2029, days: 14, total_hours: 115.5 }]
   assert.equal(quotaHours(q, 2025), null)
   assert.equal(quotaHours(q, 2026), 69)
   assert.equal(quotaHours(q, 2027), 80)
-  assert.equal(quotaHours(q, 2028), 80)
+  assert.equal(quotaHours(q, 2028), null)
   assert.equal(quotaHours(q, 2029), 115.5)
   assert.equal(quotaHours([], 2027), null)
+})
+
+test('calendarYearHours 曆年制按比例（使用者實際到職日 2024-07-01）', () => {
+  const h = '2024-07-01'
+  assert.equal(calendarYearHours(h, 2024), 0)      // 未滿半年
+  assert.equal(calendarYearHours(h, 2025), 52)     // 3 天（2025-01～06 整段）+ 7×½ = 6.5 天
+  assert.equal(calendarYearHours(h, 2026), 68)     // 7×½ + 10×½ = 8.5 天（公司給的 8.5 天）
+  assert.equal(calendarYearHours(h, 2027), 96)     // 10×½ + 14×½ = 12 天
+  assert.equal(calendarYearHours(h, 2028), 112)    // 14 天
+  assert.equal(calendarYearHours(h, 2029), 116)    // 14×½ + 15×½ = 14.5 天
+  assert.equal(calendarYearHours(h, 2030), 120)    // 15 天
+  // 月中到職：2024-03-16 → 2027 = 10×(2.5/12) + 14×(9.5/12) = 13.17 天 = 105.33h → 進位 105.5
+  assert.equal(calendarYearHours('2024-03-16', 2027), 105.5)
+  assert.equal(calendarYearHours('', 2027), null)
+  // 1/1 到職：週年年度剛好等於曆年
+  assert.equal(calendarYearHours('2020-01-01', 2023), 14 * 8)
 })
 
 test('summarize 字串時數', () => {

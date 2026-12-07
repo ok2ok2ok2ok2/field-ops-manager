@@ -1,9 +1,10 @@
 /**
  * 特休紀錄 — 純函式（不碰 supabase）
- * 版本: v1.3
+ * 版本: v1.4
  * 日期: 2026-12-07
  * 檔案: src/lib/leave.js
  *
+ * v1.4：沒填總數的年度依到職日自動算（曆年制按比例，calendarYearHours）；quotaHours 不再沿用前一年
  * v1.3：每年特休總數改用小時（公司按小時算，遞延時數直接加進去）；fmtHours 以小時為主
  * v1.2：START_YEAR 2027 → 2026，離職當期跨到 2026 時才補得進去
  * v1.1：離職試算 —— 勞基法第 38 條週年制（lawDays / anniversaryPeriod / settleOnLeave）
@@ -44,12 +45,10 @@ export function leaveHours(start, end) {
   return Math.ceil(mins / 30) / 2
 }
 
-/** 取 year<=指定年 中最近一年的總時數（舊資料只有 days 就 ×8）；沒有回 null。 */
+/** 該年手動填的總時數（舊資料只有 days 就 ×8）；沒填回 null。
+ *  不沿用前一年：總數常含遞延（例 2026=69h），帶到下一年就錯了；沒填的年度改由 calendarYearHours 自動算。 */
 export function quotaHours(quotas, year) {
-  let best = null
-  for (const q of quotas || []) {
-    if (q.year <= year && (best === null || q.year > best.year)) best = q
-  }
+  const best = (quotas || []).find((q) => Number(q.year) === Number(year))
   if (!best) return null
   return best.total_hours != null ? Number(best.total_hours) : Number(best.days) * HOURS_PER_DAY
 }
@@ -149,4 +148,31 @@ export function settleOnLeave({ hireDate, leaveDate, records, monthlySalary }) {
   const sal = Number(monthlySalary)
   const amount = sal > 0 ? Math.round(unused * sal / 30 / HOURS_PER_DAY) : null
   return { period, entitled, used, unused, amount, over: Math.max(0, used - entitled) }
+}
+
+/** 以「月」計的位置（日以 30 天折算），讓上下半年各算 6 個月 —— 公司 2026 給 8.5 天＝按月份比例 */
+const monthNum = (ymd) => (+ymd.slice(0, 4)) * 12 + (+ymd.slice(5, 7) - 1) + (+ymd.slice(8, 10) - 1) / 30
+
+/**
+ * 曆年制按比例：每個週年年度的法定天數，依「落在該曆年的月數 ÷ 該週年年度月數」分給該年。
+ * 例 到職 2024-07-01：2026 = 7×½ + 10×½ = 8.5 天、2027 = 10×½ + 14×½ = 12 天（與公司 2026 給 8.5 天一致）。
+ * 回傳小時，無條件進位到 0.5；沒到職日回 null。
+ */
+export function calendarYearHours(hireDate, year) {
+  if (!hireDate) return null
+  const ys = monthNum(`${year}-01-01`)
+  const ye = monthNum(`${year + 1}-01-01`)
+  const periods = [{ s: addMonthsStr(hireDate, 6), e: addMonthsStr(hireDate, 12), days: 3 }]
+  for (let n = 1; n < 60; n++) {
+    const s = addMonthsStr(hireDate, n * 12)
+    if (monthNum(s) >= ye) break
+    periods.push({ s, e: addMonthsStr(hireDate, (n + 1) * 12), days: lawDays(n) })
+  }
+  let h = 0
+  for (const p of periods) {
+    const s = monthNum(p.s), e = monthNum(p.e)
+    const ov = Math.min(e, ye) - Math.max(s, ys)
+    if (ov > 0) h += p.days * HOURS_PER_DAY * ov / (e - s)
+  }
+  return Math.ceil(Math.round(h * 1000) / 1000 * 2) / 2
 }
