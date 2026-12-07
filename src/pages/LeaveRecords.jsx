@@ -1,9 +1,10 @@
 /**
  * 特休紀錄 — 每年天數、請假時數、剩餘
- * 版本: v1.3
+ * 版本: v1.4
  * 日期: 2026-12-07
  * 檔案: src/pages/LeaveRecords.jsx
  *
+ * v1.4：紀錄載入完成前已請/剩餘顯示「…」不顯示 0
  * v1.3：沒填總數的年度依到職日自動算（標「自動計算」，按修改可覆寫）
  * v1.2：每年特休總數改填小時（含遞延）
  * v1.1：底部加離職試算（LeaveSettlement）
@@ -32,6 +33,7 @@ const t5 = (t) => (t || '').slice(0, 5)
 
 /** 摘要卡：大字小時，下面小字天數 */
 function HoursBig({ h, red }) {
+  if (h === null || h === undefined) return <div className="text-base font-bold mt-1 text-gray-400">…</div>
   return (
     <>
       <div className={`text-base font-bold mt-1 ${red ? 'text-red-600' : 'text-gray-800'}`}>{h} 小時</div>
@@ -79,12 +81,14 @@ export default function LeaveRecords() {
   const manualH = quotas ? quotaHours(quotas, year) : null
   const autoH = manualH === null && hire ? calendarYearHours(hire, year) : null
   const totalH = quotas ? (manualH ?? autoH) : null
-  const sum = useMemo(() => (totalH === null ? null : summarize(totalH, records || [])), [totalH, records])
+  // 紀錄還沒載入完時已請/剩餘顯示「…」，不要先顯示 0（12-07 使用者誤以為紀錄不見）
+  const sum = useMemo(() => (totalH === null ? null
+    : records ? summarize(totalH, records) : { total: Number(totalH), used: null, left: null }), [totalH, records])
   const hours = leaveHours(form.start_time, form.end_time)
 
   // 超額提醒：編輯時先排除該筆原本的時數
   const overBy = useMemo(() => {
-    if (!sum) return 0
+    if (!sum || sum.left === null) return 0
     const own = form.id ? Number((records || []).find((r) => r.id === form.id)?.hours || 0) : 0
     const left = sum.left + own - hours
     return left < 0 ? -left : 0
@@ -236,7 +240,7 @@ export default function LeaveRecords() {
             </div>
             <div className={card}>
               <div className="text-xs text-gray-500">剩餘</div>
-              <HoursBig h={sum.left} red={sum.left < 0} />
+              <HoursBig h={sum.left} red={sum.left !== null && sum.left < 0} />
             </div>
           </div>
 
