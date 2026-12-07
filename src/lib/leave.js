@@ -1,16 +1,17 @@
 /**
  * 特休紀錄 — 純函式（不碰 supabase）
- * 版本: v1.1
+ * 版本: v1.2
  * 日期: 2026-12-07
  * 檔案: src/lib/leave.js
  *
+ * v1.2：START_YEAR 2027 → 2026，離職當期跨到 2026 時才補得進去
  * v1.1：離職試算 —— 勞基法第 38 條週年制（lawDays / anniversaryPeriod / settleOnLeave）
  * 時數規則：起訖夾在 08:30–17:30、扣午休 12:00–13:00、無條件進位到 0.5 小時。
  * node --test：scripts/leave.test.mjs
  */
 
 export const HOURS_PER_DAY = 8
-export const START_YEAR = 2027
+export const START_YEAR = 2026   // 可輸入請假的最早年份（12-07 開放 2026 補登下半年）
 
 export const PRESETS = [
   { label: '全天', start: '08:30', end: '17:30' },
