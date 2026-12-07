@@ -1,7 +1,9 @@
 /**
  * 特休紀錄 API — 直接打 supabase（不走離線佇列）
- * 版本: v1.0
- * 日期: 2026-12-04
+ * 版本: v1.1
+ * 日期: 2026-12-07
+ *
+ * v1.1：到職日 leave_settings（files/leave_settings.sql）、依日期區間取紀錄（離職試算）
  * 檔案: src/api/leave.js
  *
  * 資料表見 files/leave_tables.sql；user_id 由 DB 預設 auth.uid()，不傳。
@@ -41,4 +43,24 @@ export async function saveLeaveRecord({ id, leave_date, start_time, end_time, ho
 export async function deleteLeaveRecord(id) {
   const { error } = await supabase.from('leave_records').delete().eq('id', id)
   if (error) throw error
+}
+
+/** 到職日 'YYYY-MM-DD'；沒設回 null */
+export async function getHireDate() {
+  const { data, error } = await supabase.from('leave_settings').select('hire_date').maybeSingle()
+  if (error) throw error
+  return data?.hire_date || null
+}
+
+export async function saveHireDate(hire_date) {
+  const { error } = await supabase.from('leave_settings').upsert({ hire_date }, { onConflict: 'user_id' })
+  if (error) throw error
+}
+
+/** from ～ to（含）之間的紀錄 */
+export async function getLeaveRecordsBetween(from, to) {
+  const { data, error } = await supabase.from('leave_records').select('leave_date, hours')
+    .gte('leave_date', from).lte('leave_date', to)
+  if (error) throw error
+  return data || []
 }

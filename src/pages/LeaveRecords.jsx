@@ -1,9 +1,10 @@
 /**
  * 特休紀錄 — 每年天數、請假時數、剩餘
- * 版本: v1.0
- * 日期: 2026-12-04
+ * 版本: v1.1
+ * 日期: 2026-12-07
  * 檔案: src/pages/LeaveRecords.jsx
  *
+ * v1.1：底部加離職試算（LeaveSettlement）
  * 資料表：files/leave_tables.sql（leave_quotas / leave_records），直接打 supabase。
  * 時數規則在 src/lib/leave.js。超過剩餘時數不擋，只提醒。
  */
@@ -12,6 +13,7 @@ import { useState, useMemo, useRef } from 'react'
 import useSWR from 'swr'
 import toast from 'react-hot-toast'
 import { useAuth } from '../contexts/AuthContext'
+import LeaveSettlement from '../components/LeaveSettlement'
 import { getQuotas, saveQuota, getLeaveRecords, saveLeaveRecord, deleteLeaveRecord } from '../api/leave'
 import {
   START_YEAR, PRESETS, leaveHours, quotaDays, summarize, fmtHours, findOverlap,
@@ -286,6 +288,8 @@ export default function LeaveRecords() {
           </div>
         ))}
       </div>
+
+      <LeaveSettlement uid={uid} recordsVersion={(records || []).map((r) => `${r.id}:${r.hours}:${r.leave_date}`).join(',')} />
     </div>
   )
 }

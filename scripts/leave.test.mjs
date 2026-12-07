@@ -1,7 +1,8 @@
 // node --test scripts/leave.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { leaveHours, quotaDays, summarize, fmtHours, findOverlap, PRESETS } from '../src/lib/leave.js'
+import { leaveHours, quotaDays, summarize, fmtHours, findOverlap, PRESETS,
+  lawDays, addMonthsStr, anniversaryPeriod, settleOnLeave } from '../src/lib/leave.js'
 
 test('leaveHours 範例', () => {
   assert.equal(leaveHours('08:30', '17:30'), 8)
@@ -59,4 +60,47 @@ test('findOverlap', () => {
   assert.equal(findOverlap(recs, mk('09:00', '10:00', 'a')), undefined)
   assert.equal(findOverlap(recs, mk('09:00', '10:00', 'b', '2027-03-02')), undefined)
   assert.equal(findOverlap(recs, mk('09:00', '10:00', undefined)), recs[0])
+})
+
+test('lawDays 勞基法第 38 條級距', () => {
+  const t = [[0, 0], [0.4, 0], [0.5, 3], [1, 7], [2, 10], [3, 14], [4, 14], [5, 15], [9, 15],
+    [10, 16], [11, 17], [20, 26], [24, 30], [25, 30], [40, 30]]
+  for (const [n, d] of t) assert.equal(lawDays(n), d, `滿 ${n} 年`)
+})
+
+test('addMonthsStr 月底與閏年', () => {
+  assert.equal(addMonthsStr('2024-08-31', 6), '2025-02-28')
+  assert.equal(addMonthsStr('2024-02-29', 12), '2025-02-28')
+  assert.equal(addMonthsStr('2024-02-29', 48), '2028-02-29')
+  assert.equal(addMonthsStr('2025-11-15', 2), '2026-01-15')
+})
+
+test('anniversaryPeriod 邊界日', () => {
+  const h = '2024-03-15'
+  assert.equal(anniversaryPeriod(h, '2024-09-14'), null)
+  assert.deepEqual(anniversaryPeriod(h, '2024-09-15'), { start: '2024-09-15', end: '2025-03-15', seniority: 0.5, days: 3 })
+  assert.equal(anniversaryPeriod(h, '2025-03-14').days, 3)
+  assert.deepEqual(anniversaryPeriod(h, '2025-03-15'), { start: '2025-03-15', end: '2026-03-15', seniority: 1, days: 7 })
+  assert.deepEqual(anniversaryPeriod(h, '2027-06-01'), { start: '2027-03-15', end: '2028-03-15', seniority: 3, days: 14 })
+  assert.equal(anniversaryPeriod(h, '2034-03-15').days, 16)
+  assert.equal(anniversaryPeriod('', '2027-01-01'), null)
+})
+
+test('settleOnLeave 只算當期、含離職當天、金額', () => {
+  const recs = [
+    { leave_date: '2027-03-14', hours: 8 },   // 上一期，不算
+    { leave_date: '2027-03-15', hours: 8 },
+    { leave_date: '2027-05-01', hours: 3.5 },
+    { leave_date: '2027-06-02', hours: 8 },   // 離職日之後，不算
+  ]
+  const r = settleOnLeave({ hireDate: '2024-03-15', leaveDate: '2027-05-01', records: recs, monthlySalary: 48000 })
+  assert.equal(r.period.days, 14)
+  assert.equal(r.entitled, 112)
+  assert.equal(r.used, 11.5)
+  assert.equal(r.unused, 100.5)
+  assert.equal(r.amount, 20100)            // 48000/30/8 = 200 元/時
+  assert.equal(settleOnLeave({ hireDate: '2024-03-15', leaveDate: '2027-05-01', records: recs }).amount, null)
+  const over = settleOnLeave({ hireDate: '2026-06-01', leaveDate: '2027-01-10', records: [{ leave_date: '2027-01-05', hours: 32 }] })
+  assert.deepEqual([over.entitled, over.unused, over.over], [24, 0, 8])
+  assert.equal(settleOnLeave({ hireDate: '2026-12-01', leaveDate: '2027-01-10', records: [] }).period, null)
 })

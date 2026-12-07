@@ -1,9 +1,10 @@
 /**
  * 特休紀錄 — 純函式（不碰 supabase）
- * 版本: v1.0
- * 日期: 2026-12-04
+ * 版本: v1.1
+ * 日期: 2026-12-07
  * 檔案: src/lib/leave.js
  *
+ * v1.1：離職試算 —— 勞基法第 38 條週年制（lawDays / anniversaryPeriod / settleOnLeave）
  * 時數規則：起訖夾在 08:30–17:30、扣午休 12:00–13:00、無條件進位到 0.5 小時。
  * node --test：scripts/leave.test.mjs
  */
@@ -79,4 +80,64 @@ export function findOverlap(records, rec) {
     const re = (r.end_time || '').slice(0, 5)
     return rs < e && s < re
   })
+}
+
+/* ========== 離職試算（勞基法第 38 條，依到職日＝週年制） ==========
+ * 公司平常用曆年制給假也可以，但契約終止時要依到職日算實際應有天數，
+ * 未休日數一律折算工資（自請離職也一樣；勞動部函釋）。
+ * 日工資＝離職前一個月正常工資 ÷ 30（施行細則 24-1），時薪再 ÷ 8。
+ */
+
+/** 滿 n 年（n=0.5 代表滿半年）當年度的法定特休天數 */
+export function lawDays(n) {
+  if (n < 0.5) return 0
+  if (n < 1) return 3
+  if (n < 2) return 7
+  if (n < 3) return 10
+  if (n < 5) return 14
+  if (n < 10) return 15
+  return Math.min(30, 15 + Math.floor(n) - 9)
+}
+
+/** 'YYYY-MM-DD' 加 m 個月；目標月沒有那天就取月底（2/29 → 2/28） */
+export function addMonthsStr(ymd, m) {
+  const [y, mo, d] = ymd.split('-').map(Number)
+  const t = y * 12 + (mo - 1) + m
+  const ny = Math.floor(t / 12)
+  const nm = (t % 12) + 1
+  const last = new Date(Date.UTC(ny, nm, 0)).getUTCDate()
+  const p = (x) => String(x).padStart(2, '0')
+  return `${ny}-${p(nm)}-${p(Math.min(d, last))}`
+}
+
+/**
+ * onDate 落在哪一個週年特休年度
+ * → { start, end(不含), seniority(滿幾年), days } ；未滿半年回 null
+ */
+export function anniversaryPeriod(hireDate, onDate) {
+  if (!hireDate || !onDate || onDate < addMonthsStr(hireDate, 6)) return null
+  if (onDate < addMonthsStr(hireDate, 12)) {
+    return { start: addMonthsStr(hireDate, 6), end: addMonthsStr(hireDate, 12), seniority: 0.5, days: 3 }
+  }
+  let n = 1
+  while (addMonthsStr(hireDate, (n + 1) * 12) <= onDate) n++
+  return { start: addMonthsStr(hireDate, n * 12), end: addMonthsStr(hireDate, (n + 1) * 12), seniority: n, days: lawDays(n) }
+}
+
+/**
+ * 離職試算：只算離職日所在的那個週年年度（之前的年度視為已休完或已結清）。
+ * records 要涵蓋 period.start ～ leaveDate；monthlySalary 可不給
+ * → { period, entitled, used, unused, amount, recordsFrom }（時數單位：小時；amount 四捨五入到元）
+ */
+export function settleOnLeave({ hireDate, leaveDate, records, monthlySalary }) {
+  const period = anniversaryPeriod(hireDate, leaveDate)
+  if (!period) return { period: null, entitled: 0, used: 0, unused: 0, over: 0, amount: null }
+  const used = (records || [])
+    .filter((r) => r.leave_date >= period.start && r.leave_date <= leaveDate)
+    .reduce((s, r) => s + Number(r.hours || 0), 0)
+  const entitled = period.days * HOURS_PER_DAY
+  const unused = Math.max(0, entitled - used)
+  const sal = Number(monthlySalary)
+  const amount = sal > 0 ? Math.round(unused * sal / 30 / HOURS_PER_DAY) : null
+  return { period, entitled, used, unused, amount, over: Math.max(0, used - entitled) }
 }
