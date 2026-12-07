@@ -3,6 +3,7 @@
  * 版本: v1.1
  * 日期: 2026-12-07
  *
+ * v1.2：leave_quotas 改存 total_hours（files/leave_quota_hours.sql）
  * v1.1：到職日 leave_settings（files/leave_settings.sql）、依日期區間取紀錄（離職試算）
  * 檔案: src/api/leave.js
  *
@@ -12,14 +13,15 @@
 import { supabase } from '../lib/supabase'
 
 export async function getQuotas() {
-  const { data, error } = await supabase.from('leave_quotas').select('year, days').order('year')
+  const { data, error } = await supabase.from('leave_quotas').select('year, days, total_hours').order('year')
   if (error) throw error
   return data || []
 }
 
-export async function saveQuota(year, days) {
+/** total_hours：當年特休總時數（含上一年遞延） */
+export async function saveQuota(year, total_hours) {
   const { error } = await supabase.from('leave_quotas')
-    .upsert({ year, days }, { onConflict: 'user_id,year' })
+    .upsert({ year, total_hours, days: null }, { onConflict: 'user_id,year' })
   if (error) throw error
 }
 

@@ -1,7 +1,7 @@
 // node --test scripts/leave.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { leaveHours, quotaDays, summarize, fmtHours, findOverlap, PRESETS,
+import { leaveHours, quotaHours, summarize, fmtHours, fmtDays, findOverlap, PRESETS,
   lawDays, addMonthsStr, anniversaryPeriod, settleOnLeave } from '../src/lib/leave.js'
 
 test('leaveHours 範例', () => {
@@ -27,28 +27,30 @@ test('PRESETS 時數', () => {
   assert.deepEqual(PRESETS.map((p) => leaveHours(p.start, p.end)), [8, 3.5, 4.5])
 })
 
-test('quotaDays 沿用到改為止', () => {
-  const q = [{ year: 2027, days: 10 }, { year: 2029, days: 14 }]
-  assert.equal(quotaDays(q, 2026), null)
-  assert.equal(quotaDays(q, 2027), 10)
-  assert.equal(quotaDays(q, 2028), 10)
-  assert.equal(quotaDays(q, 2029), 14)
-  assert.equal(quotaDays(q, 2031), 14)
-  assert.equal(quotaDays([], 2027), null)
+test('quotaHours 沿用到改為止、小時優先、舊資料 days×8', () => {
+  const q = [{ year: 2026, days: null, total_hours: '69.0' }, { year: 2027, days: 10, total_hours: null }, { year: 2029, days: 14, total_hours: 115.5 }]
+  assert.equal(quotaHours(q, 2025), null)
+  assert.equal(quotaHours(q, 2026), 69)
+  assert.equal(quotaHours(q, 2027), 80)
+  assert.equal(quotaHours(q, 2028), 80)
+  assert.equal(quotaHours(q, 2029), 115.5)
+  assert.equal(quotaHours([], 2027), null)
 })
 
 test('summarize 字串時數', () => {
-  assert.deepEqual(summarize(10, [{ hours: '8.0' }, { hours: 3.5 }]), { total: 80, used: 11.5, left: 68.5 })
-  assert.deepEqual(summarize(0.5, [{ hours: '8' }]), { total: 4, used: 8, left: -4 })
+  assert.deepEqual(summarize(80, [{ hours: '8.0' }, { hours: 3.5 }]), { total: 80, used: 11.5, left: 68.5 })
+  assert.deepEqual(summarize('69.0', [{ hours: 61.5 }]), { total: 69, used: 61.5, left: 7.5 })
+  assert.deepEqual(summarize(4, [{ hours: '8' }]), { total: 4, used: 8, left: -4 })
 })
 
 test('fmtHours', () => {
-  assert.equal(fmtHours(80), '10 天')
-  assert.equal(fmtHours(76.5), '9 天 4.5 小時')
-  assert.equal(fmtHours(0.5), '0.5 小時')
+  assert.equal(fmtHours(80), '80 小時（10 天）')
+  assert.equal(fmtHours(69), '69 小時（8 天 5 小時）')
+  assert.equal(fmtHours(7.5), '7.5 小時')
   assert.equal(fmtHours(0), '0 小時')
-  assert.equal(fmtHours(-4), '-4 小時')
-  assert.equal(fmtHours(-12), '-1 天 4 小時')
+  assert.equal(fmtHours(-12), '-12 小時')
+  assert.equal(fmtDays(76.5), '9 天 4.5 小時')
+  assert.equal(fmtDays(0.5), '0.5 小時')
 })
 
 test('findOverlap', () => {

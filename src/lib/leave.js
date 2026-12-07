@@ -1,9 +1,10 @@
 /**
  * 特休紀錄 — 純函式（不碰 supabase）
- * 版本: v1.2
+ * 版本: v1.3
  * 日期: 2026-12-07
  * 檔案: src/lib/leave.js
  *
+ * v1.3：每年特休總數改用小時（公司按小時算，遞延時數直接加進去）；fmtHours 以小時為主
  * v1.2：START_YEAR 2027 → 2026，離職當期跨到 2026 時才補得進去
  * v1.1：離職試算 —— 勞基法第 38 條週年制（lawDays / anniversaryPeriod / settleOnLeave）
  * 時數規則：起訖夾在 08:30–17:30、扣午休 12:00–13:00、無條件進位到 0.5 小時。
@@ -43,24 +44,31 @@ export function leaveHours(start, end) {
   return Math.ceil(mins / 30) / 2
 }
 
-/** 取 year<=指定年 中最近一年的 days；沒有回 null。 */
-export function quotaDays(quotas, year) {
+/** 取 year<=指定年 中最近一年的總時數（舊資料只有 days 就 ×8）；沒有回 null。 */
+export function quotaHours(quotas, year) {
   let best = null
   for (const q of quotas || []) {
     if (q.year <= year && (best === null || q.year > best.year)) best = q
   }
-  return best ? Number(best.days) : null
+  if (!best) return null
+  return best.total_hours != null ? Number(best.total_hours) : Number(best.days) * HOURS_PER_DAY
 }
 
 /** 單位：小時 */
-export function summarize(days, records) {
-  const total = Number(days) * HOURS_PER_DAY
+export function summarize(totalHours, records) {
+  const total = Number(totalHours)
   const used = (records || []).reduce((s, r) => s + Number(r.hours || 0), 0)
   return { total, used, left: total - used }
 }
 
-/** 小時 → 「N 天 M 小時」 */
+/** 小時 → 「N 小時（X 天 Y 小時）」；不滿 1 天或負數只寫小時 */
 export function fmtHours(h) {
+  if (h < HOURS_PER_DAY) return `${h} 小時`
+  return `${h} 小時（${fmtDays(h)}）`
+}
+
+/** 小時 → 「N 天 M 小時」 */
+export function fmtDays(h) {
   const sign = h < 0 ? '-' : ''
   const a = Math.abs(h)
   const d = Math.floor(a / HOURS_PER_DAY)

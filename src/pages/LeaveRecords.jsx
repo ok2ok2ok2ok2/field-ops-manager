@@ -1,9 +1,10 @@
 /**
  * 特休紀錄 — 每年天數、請假時數、剩餘
- * 版本: v1.1
+ * 版本: v1.2
  * 日期: 2026-12-07
  * 檔案: src/pages/LeaveRecords.jsx
  *
+ * v1.2：每年特休總數改填小時（含遞延）
  * v1.1：底部加離職試算（LeaveSettlement）
  * 資料表：files/leave_tables.sql（leave_quotas / leave_records），直接打 supabase。
  * 時數規則在 src/lib/leave.js。超過剩餘時數不擋，只提醒。
@@ -16,7 +17,7 @@ import { useAuth } from '../contexts/AuthContext'
 import LeaveSettlement from '../components/LeaveSettlement'
 import { getQuotas, saveQuota, getLeaveRecords, saveLeaveRecord, deleteLeaveRecord } from '../api/leave'
 import {
-  START_YEAR, PRESETS, leaveHours, quotaDays, summarize, fmtHours, findOverlap,
+  START_YEAR, PRESETS, leaveHours, quotaHours, summarize, fmtHours, fmtDays, findOverlap, HOURS_PER_DAY,
 } from '../lib/leave'
 
 const WEEK = ['日', '一', '二', '三', '四', '五', '六']
@@ -27,6 +28,16 @@ const todayStr = () => {
 }
 const weekOf = (s) => WEEK[new Date(`${s}T00:00:00`).getDay()]
 const t5 = (t) => (t || '').slice(0, 5)
+
+/** 摘要卡：大字小時，下面小字天數 */
+function HoursBig({ h, red }) {
+  return (
+    <>
+      <div className={`text-base font-bold mt-1 ${red ? 'text-red-600' : 'text-gray-800'}`}>{h} 小時</div>
+      {Math.abs(h) >= HOURS_PER_DAY && <div className="text-xs text-gray-400">{h < 0 ? '-' : ''}{fmtDays(Math.abs(h))}</div>}
+    </>
+  )
+}
 
 function emptyForm(year) {
   const t = todayStr()
@@ -54,7 +65,7 @@ export default function LeaveRecords() {
   const formRef = useRef(null)
   const [formErr, setFormErr] = useState('')
   const [editQuota, setEditQuota] = useState(false)
-  const [quotaInput, setQuotaInput] = useState('10')
+  const [quotaInput, setQuotaInput] = useState('80')
   const [confirmId, setConfirmId] = useState(null)
 
   const { data: quotas, error: qErr, mutate: mutQ } = useSWR(uid ? ['leave-quotas', uid] : null, getQuotas)
@@ -62,8 +73,8 @@ export default function LeaveRecords() {
     uid ? ['leave-records', uid, year] : null, () => getLeaveRecords(year))
 
   const loadErr = qErr || rErr
-  const days = quotas ? quotaDays(quotas, year) : null
-  const sum = useMemo(() => (days === null ? null : summarize(days, records || [])), [days, records])
+  const totalH = quotas ? quotaHours(quotas, year) : null
+  const sum = useMemo(() => (totalH === null ? null : summarize(totalH, records || [])), [totalH, records])
   const hours = leaveHours(form.start_time, form.end_time)
 
   // 超額提醒：編輯時先排除該筆原本的時數
@@ -88,15 +99,15 @@ export default function LeaveRecords() {
   async function submitQuota(e) {
     e.preventDefault()
     const n = Number(quotaInput)
-    if (!Number.isFinite(n) || n < 0 || n > 99.5 || (n * 2) % 1 !== 0) {
-      return toast.error('天數請填 0 到 99.5，最小單位 0.5')
+    if (!Number.isFinite(n) || n < 0 || n > 999.5 || (n * 2) % 1 !== 0) {
+      return toast.error('時數請填 0 到 999.5，最小單位 0.5')
     }
     setBusy(true)
     try {
       await saveQuota(year, n)
       await mutQ()
       setEditQuota(false)
-      toast.success('已儲存特休天數')
+      toast.success('已儲存特休時數')
     } catch (err) {
       toast.error('儲存失敗：' + errText(err))
     } finally {
@@ -171,13 +182,13 @@ export default function LeaveRecords() {
         </div>
       )}
 
-      {!loadErr && quotas && days === null && (
+      {!loadErr && quotas && totalH === null && (
         <form onSubmit={submitQuota} className={`${card} space-y-3`}>
-          <p className="text-sm text-gray-700">尚未設定特休天數</p>
+          <p className="text-sm text-gray-700">尚未設定 {year} 年特休時數（含上一年遞延；10 天 = 80 小時）</p>
           <div className="flex items-center gap-2">
-            <input type="number" min="0" max="99.5" step="0.5" value={quotaInput}
+            <input type="number" min="0" max="999.5" step="0.5" value={quotaInput}
               onChange={(e) => setQuotaInput(e.target.value)} className={`${input} w-28`} />
-            <span className="text-sm text-gray-600">天</span>
+            <span className="text-sm text-gray-600">小時</span>
             <button type="submit" disabled={busy}
               className="px-4 py-2 text-sm rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50">儲存</button>
           </div>
@@ -189,28 +200,26 @@ export default function LeaveRecords() {
           <div className="grid grid-cols-3 gap-2">
             <div className={card}>
               <div className="text-xs text-gray-500">特休總數</div>
-              <div className="text-base font-bold text-gray-800 mt-1">{fmtHours(sum.total)}</div>
-              <button onClick={() => { setQuotaInput(String(days)); setEditQuota((v) => !v) }}
+              <HoursBig h={sum.total} />
+              <button onClick={() => { setQuotaInput(String(totalH)); setEditQuota((v) => !v) }}
                 className="text-xs text-blue-600 mt-1">修改</button>
             </div>
             <div className={card}>
               <div className="text-xs text-gray-500">已請</div>
-              <div className="text-base font-bold text-gray-800 mt-1">{fmtHours(sum.used)}</div>
+              <HoursBig h={sum.used} />
             </div>
             <div className={card}>
               <div className="text-xs text-gray-500">剩餘</div>
-              <div className={`text-base font-bold mt-1 ${sum.left < 0 ? 'text-red-600' : 'text-gray-800'}`}>
-                {fmtHours(sum.left)}
-              </div>
+              <HoursBig h={sum.left} red={sum.left < 0} />
             </div>
           </div>
 
           {editQuota && (
             <form onSubmit={submitQuota} className={`${card} flex items-center gap-2 flex-wrap`}>
-              <span className="text-sm text-gray-700">{year} 年特休</span>
-              <input type="number" min="0" max="99.5" step="0.5" value={quotaInput}
+              <span className="text-sm text-gray-700">{year} 年特休（含遞延）</span>
+              <input type="number" min="0" max="999.5" step="0.5" value={quotaInput}
                 onChange={(e) => setQuotaInput(e.target.value)} className={`${input} w-24`} />
-              <span className="text-sm text-gray-600">天</span>
+              <span className="text-sm text-gray-600">小時</span>
               <button type="submit" disabled={busy}
                 className="px-4 py-2 text-sm rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50">儲存</button>
               <button type="button" onClick={() => setEditQuota(false)}
