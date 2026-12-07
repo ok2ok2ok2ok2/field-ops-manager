@@ -1,7 +1,7 @@
 /**
  * 導航項目定義
- * 版本: v1.1
- * 日期: 2026-11-23
+ * 版本: v1.2
+ * 日期: 2026-12-04
  * 檔案: src/lib/navItems.js
  *
  * 從 Sidebar.jsx 抽出 — Sidebar 與 Layout 手機頂欄共用。
@@ -18,6 +18,7 @@ export const FIELD_NAV_ITEMS = [
   { path: '/maintenance-adhoc',   label: '機動維護',   icon: '🛠️' },
   { path: '/repair-orders',       label: '送修單',     icon: '🔧' },
   { path: '/monthly-report',      label: '月報表',     icon: '📤' },
+  { path: '/leave',               label: '特休紀錄',   icon: '🏖️' },
   { path: '/voice',               label: '語音記事',   icon: '🎙️' },
 ]
 

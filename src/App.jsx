@@ -1,9 +1,10 @@
 /**
  * App 主入口 — 路由設定
- * 版本: v7.0
- * 日期: 2026-04-07
+ * 版本: v7.1
+ * 日期: 2026-12-04
  * 檔案: src/App.jsx
  *
+ * v7.1：加入 /leave 特休紀錄
  * v7.0：加入 /monitor 路由（IframePage，嵌入 station-check + website-monitor）
  * v6.0：加入 /repair-orders 送修單頁面
  * v5.0：加入 /maintenance 維護記錄頁面
@@ -29,6 +30,7 @@ import IframePage from './pages/IframePage'
 import MonthlyReport from './pages/MonthlyReport'
 import VoiceCapture from './pages/VoiceCapture'
 import ProjectTimeline from './pages/ProjectTimeline'
+import LeaveRecords from './pages/LeaveRecords'
 
 export default function App() {
   return (
@@ -60,6 +62,7 @@ export default function App() {
               <Route path="/monitor" element={<IframePage />} />
               {/* 月報表匯出 (公差單/加班表) */}
               <Route path="/monthly-report" element={<MonthlyReport />} />
+              <Route path="/leave" element={<LeaveRecords />} />
               <Route path="/voice" element={<VoiceCapture />} />
               {/* 舊路由重導 */}
               <Route path="/kanban" element={<Navigate to="/" replace />} />
