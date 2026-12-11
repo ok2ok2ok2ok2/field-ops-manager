@@ -1,9 +1,11 @@
 /**
  * 特休管理（全員）— 取代 NAS「☺特休\115 特休.xlsx」：每人每年各假別總數、使用紀錄、剩餘
- * 版本: v1.2
+ * 版本: v1.3
  * 日期: 2026-12-11
  * 檔案: src/pages/LeaveAdmin.jsx
  *
+ * v1.3：📅 日曆匯入（維興專用日曆「XX請假」→ 判斷人／時數／假別，預覽後寫入，同一行程不重複）；
+ *       人員加暱稱（日曆上的叫法）與離職日
  * v1.2：勞基法規則可在網頁上改（存 leave_admin_settings；改前預覽各人法定時數變化、可恢復程式內建）
  * v1.1：⚖️ 勞基法檢核（法定時數、低於法定、上年剩未遞延、年度結束未休；可一鍵套用法定）
  *
@@ -19,11 +21,13 @@ import * as XLSX from 'xlsx'
 import { useAuth } from '../contexts/AuthContext'
 import {
   getPeople, savePerson, deletePerson, getYears, getYearData, saveAccount, deleteAccount,
-  saveEntry, deleteEntry, createAccounts, importYear, getLawRule, saveLawRule,
+  saveEntry, deleteEntry, createAccounts, importYear, getLawRule, saveLawRule, importCalendarLeaves,
 } from '../api/leaveAdmin'
+import { getCompanyEvents } from '../api/companyCalendar'
+import { getHolidays } from '../lib/twHolidays'
 import {
   DEFAULT_KIND, KIND_OPTIONS, accountBalance, unitLabel, fmtEntryDate, parseLeaveWorkbook, gridFromSheet,
-  lawCheck, fmtSeniority,
+  lawCheck, fmtSeniority, calEventToLeave, matchPerson, splitRange,
 } from '../lib/leaveAdmin'
 import { calendarYearHours, lawDays, LAW } from '../lib/leave'
 import { downloadLeaveWorkbook } from '../lib/leaveAdminExport'
@@ -120,6 +124,7 @@ export default function LeaveAdmin() {
           <button className={`${btn} ${showLaw ? 'bg-blue-50 border-blue-300' : ''}`} onClick={() => setShowLaw((v) => !v)}>⚖️ 勞基法</button>
           <button className={btn} onClick={() => setModal('newYear')} disabled={!people}>＋ 新增年度</button>
           <button className={btn} onClick={() => setModal('people')} disabled={!people}>👥 人員</button>
+          <button className={btn} onClick={() => setModal('cal')} disabled={!people || !yd}>📅 日曆匯入</button>
           <button className={btn} onClick={() => fileRef.current?.click()}>📥 匯入</button>
           <input ref={fileRef} type="file" accept=".xlsx,.xls" onChange={onFile} className="hidden" />
           <button className={btn} onClick={doExport} disabled={busy}>{busy ? '匯出中…' : '📤 匯出'}</button>
@@ -192,6 +197,10 @@ export default function LeaveAdmin() {
       {modal === 'newYear' && (
         <NewYearModal people={people} years={years || []} law={law} onClose={() => setModal(null)}
           onDone={async (y) => { await refresh(); setPickYear(y); setModal(null) }} />
+      )}
+      {modal === 'cal' && people && yd && (
+        <CalImportModal year={year} people={people} yd={yd} onClose={() => setModal(null)}
+          onDone={async () => { await refresh(); setModal(null) }} />
       )}
       {modal?.import && (
         <ImportModal data={modal.import} fileName={modal.fileName} existingYears={years || []} people={people || []}
@@ -478,6 +487,7 @@ function PersonDetail({ person, year, yd, onChanged }) {
       <div className="flex items-center justify-between">
         <h2 className="font-bold text-gray-800">{person.name} · {year} 年
           {person.hire_date && <span className="ml-2 text-xs font-normal text-gray-500">到職 {person.hire_date}</span>}
+          {person.resign_date && <span className="ml-2 text-xs font-normal text-red-500">離職 {person.resign_date}</span>}
         </h2>
         <button className={btn} onClick={() => setAdding((v) => !v)}>＋ 新增假別</button>
       </div>
@@ -698,14 +708,19 @@ function Modal({ title, onClose, children, wide }) {
 
 /* ========== 人員 ========== */
 
+const splitAliases = (t) => [...new Set(String(t || '').split(/[、,，\s]+/).map((x) => x.trim()).filter(Boolean))]
+
 function PeopleModal({ people, onClose, onChanged }) {
-  const [rows, setRows] = useState(() => people.map((p) => ({ ...p, hire_date: p.hire_date || '' })))
+  const [rows, setRows] = useState(() => people.map((p) => ({
+    ...p, hire_date: p.hire_date || '', resign_date: p.resign_date || '', aliasText: (p.aliases || []).join('、'),
+  })))
   const [newName, setNewName] = useState('')
   const [confirm, setConfirm] = useState(null)
   const [busy, setBusy] = useState(false)
   const dirty = (r) => {
     const o = people.find((p) => p.id === r.id)
-    return o && (o.name !== r.name || (o.hire_date || '') !== r.hire_date || o.sort !== r.sort || o.active !== r.active)
+    return o && (o.name !== r.name || (o.hire_date || '') !== r.hire_date || o.sort !== r.sort || o.active !== r.active
+      || (o.resign_date || '') !== r.resign_date || (o.aliases || []).join('、') !== splitAliases(r.aliasText).join('、'))
   }
 
   async function act(fn, ok) {
@@ -728,8 +743,9 @@ function PeopleModal({ people, onClose, onChanged }) {
       <div className="flex-1 overflow-auto border border-gray-200 rounded-lg">
         <table className="w-full text-sm">
           <thead><tr className="bg-gray-50 text-xs text-gray-500">
-            <th className="px-2 py-2">順序</th><th className="px-2 py-2 text-left">姓名</th><th className="px-2 py-2 text-left">到職日</th>
-            <th className="px-2 py-2">在職</th><th /></tr></thead>
+            <th className="px-2 py-2">順序</th><th className="px-2 py-2 text-left">姓名</th>
+            <th className="px-2 py-2 text-left">日曆暱稱</th><th className="px-2 py-2 text-left">到職日</th>
+            <th className="px-2 py-2 text-left">離職日</th><th className="px-2 py-2">在職</th><th /></tr></thead>
           <tbody>
             {rows.map((r, i) => (
               <tr key={r.id} className="border-t border-gray-100">
@@ -738,7 +754,10 @@ function PeopleModal({ people, onClose, onChanged }) {
                   <button onClick={() => move(i, 1)} className="px-1 text-gray-400 hover:text-gray-700">▼</button>
                 </td>
                 <td className="px-2 py-1"><input value={r.name} onChange={(e) => set(r.id, { name: e.target.value })} className={`${input} w-28`} /></td>
+                <td className="px-2 py-1"><input value={r.aliasText} placeholder="小林、阿林" onChange={(e) => set(r.id, { aliasText: e.target.value })} className={`${input} w-28`} /></td>
                 <td className="px-2 py-1"><input type="date" value={r.hire_date} onChange={(e) => set(r.id, { hire_date: e.target.value })} className={input} /></td>
+                <td className="px-2 py-1"><input type="date" value={r.resign_date}
+                  onChange={(e) => set(r.id, { resign_date: e.target.value, ...(e.target.value ? { active: false } : {}) })} className={input} /></td>
                 <td className="px-2 py-1 text-center"><input type="checkbox" checked={r.active} onChange={(e) => set(r.id, { active: e.target.checked })} /></td>
                 <td className="px-2 py-1 text-right whitespace-nowrap">
                   {confirm === r.id ? (
@@ -753,14 +772,14 @@ function PeopleModal({ people, onClose, onChanged }) {
           </tbody>
         </table>
       </div>
-      <p className="text-[11px] text-gray-400 mt-1">離職的人取消「在職」就不會出現在新增年度；刪除會連同所有年度的假別與紀錄一起刪掉。</p>
+      <p className="text-[11px] text-gray-400 mt-1">日曆暱稱＝日曆上「小林請假」的「小林」，多個用頓號或逗號隔開。填離職日會自動取消「在職」，就不會出現在新增年度；刪除會連同所有年度的假別與紀錄一起刪掉。</p>
       <div className="flex flex-wrap items-center gap-2 mt-3">
         <input value={newName} placeholder="新人員姓名" onChange={(e) => setNewName(e.target.value)} className={`${input} w-32`} />
         <button className={btn} disabled={busy || !newName.trim()}
           onClick={() => act(async () => { await savePerson({ name: newName, sort: rows.length }); setNewName('') }, '已新增')}>＋ 新增</button>
         <div className="flex-1" />
         <button className={btnPrimary} disabled={busy || !rows.some(dirty)}
-          onClick={() => act(async () => { for (const r of rows.filter(dirty)) await savePerson(r) }, '已儲存')}>
+          onClick={() => act(async () => { for (const r of rows.filter(dirty)) await savePerson({ ...r, aliases: splitAliases(r.aliasText) }) }, '已儲存')}>
           儲存變更</button>
       </div>
     </Modal>
@@ -774,7 +793,7 @@ function NewYearModal({ people, years, law, onClose, onDone }) {
   const prevYear = year - 1
   const { data: prev } = useSWR(['la-year-prev', prevYear], () => getYearData(prevYear))
   const exists = years.includes(Number(year))
-  const active = people.filter((p) => p.active)
+  const active = people.filter((p) => p.active && !(p.resign_date && p.resign_date < `${year}-01-01`))
   const [vals, setVals] = useState({})   // person_id → 特休總數字串
   const [carry, setCarry] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -917,6 +936,211 @@ function ImportModal({ data, fileName, existingYears, people, onClose, onDone })
       <div className="flex justify-end gap-2 mt-3">
         <button onClick={onClose} disabled={busy} className="px-4 py-2 text-sm text-gray-500">取消</button>
         <button onClick={go} disabled={busy || !chosen.length} className={btnPrimary}>{busy ? '匯入中…' : `確認匯入 ${chosen.length} 個年度`}</button>
+      </div>
+    </Modal>
+  )
+}
+
+/* ========== 📅 日曆匯入 ========== */
+
+const md = (s) => `${+s.slice(5, 7)}/${+s.slice(8, 10)}`
+const overlaps = (a1, a2, b1, b2) => a1 <= (b2 || b1) && (a2 || a1) >= b1
+
+function CalImportModal({ year, people, yd, onClose, onDone }) {
+  const today = todayYmd()
+  const [from, setFrom] = useState(`${year}-01-01`)
+  const [to, setTo] = useState(String(year) === today.slice(0, 4) ? today : `${year}-12-31`)
+  const [items, setItems] = useState(null)        // calEventToLeave 結果
+  const [nickMap, setNickMap] = useState({})      // 暱稱 → { id, guess }
+  const [edit, setEdit] = useState({})            // ev.id → { checked, kind, amount }
+  const [bulkKind, setBulkKind] = useState(DEFAULT_KIND)
+  const [loading, setLoading] = useState(false)
+  const [busy, setBusy] = useState(false)
+
+  const accsOf = (pid) => yd.accounts.filter((a) => a.person_id === pid)
+  const imported = useMemo(() => new Set(yd.entries.map((e) => e.cal_event_id).filter(Boolean)), [yd])
+
+  async function load() {
+    if (from.slice(0, 4) !== String(year) || to.slice(0, 4) !== String(year) || to < from) {
+      return toast.error(`區間要在 ${year} 年內（要匯別年先切換上面的年度）`)
+    }
+    setLoading(true)
+    try {
+      const [hol, ...chunks] = await Promise.all([getHolidays(year), ...splitRange(from, to).map(([a, b]) => getCompanyEvents(a, b))])
+      const seen = new Set()
+      const evs = chunks.flat().filter((e) => e.startDate >= from && e.startDate <= to && !seen.has(e.id) && seen.add(e.id))
+      const list = evs.map((e) => calEventToLeave(e, hol)).filter(Boolean)
+      const nm = {}
+      for (const it of list) {
+        if (it.nick in nm) continue
+        const m = matchPerson(it.nick, people)
+        nm[it.nick] = m ? { id: m.person.id, guess: m.guess } : { id: '', guess: false }
+      }
+      setNickMap(nm)
+      setEdit({})
+      setItems(list)
+      if (!evs.length) toast('這段期間日曆上沒有行程（本機開發沒有 /api，要在線上版測）')
+    } catch (err) {
+      toast.error('讀日曆失敗：' + err.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  // 每列的最終狀態
+  const rows = useMemo(() => (items || []).map((it) => {
+    const ed = edit[it.ev.id] || {}
+    const pid = nickMap[it.nick]?.id || ''
+    const accs = pid ? accsOf(pid) : []
+    const kind = ed.kind ?? (it.kind && accs.some((a) => a.kind === it.kind) ? it.kind : '')
+    const acc = accs.find((a) => a.kind === kind)
+    const amount = ed.amount ?? (it.hours ?? '')
+    const done = imported.has(it.ev.id)
+    const dup = !done && pid ? yd.entries.find((e) => !e.cal_event_id && e.date_from
+      && accs.some((a) => a.id === e.account_id) && overlaps(e.date_from, e.date_to, it.date_from, it.date_to)) : null
+    let problem = null
+    if (done) problem = '已匯入過'
+    else if (!pid) problem = '沒對應人員'
+    else if (!kind) problem = it.kind ? `沒有「${it.kind}」額度，請選假別或先新增` : '請選假別'
+    else if (!(Number(amount) > 0)) problem = '請填時數'
+    const checked = ed.checked ?? (!problem && !dup)
+    return { it, pid, accs, kind, acc, amount, done, dup, problem, checked: checked && !problem }
+  }), [items, edit, nickMap, yd, imported])   // eslint-disable-line react-hooks/exhaustive-deps
+
+  const setRow = (id, patch) => setEdit((m) => ({ ...m, [id]: { ...m[id], ...patch } }))
+  const nicks = Object.keys(nickMap)
+  const todo = rows.filter((r) => r.checked)
+  const noKind = rows.filter((r) => !r.done && r.pid && !r.kind && !r.it.kind)
+
+  async function doImport() {
+    setBusy(true)
+    try {
+      const payload = todo.map((r) => {
+        const h = Number(r.amount)
+        return {
+          account_id: r.acc.id,
+          amount: r.acc.unit === 'day' ? Math.max(0.1, Math.round((h / 8) * 10) / 10) : h,
+          date_from: r.it.date_from, date_to: r.it.date_to, note: r.it.ev.summary, cal_event_id: r.it.ev.id,
+        }
+      })
+      const used = new Set(todo.map((r) => r.it.nick))
+      const aliasUpdates = []
+      for (const n of used) {
+        const p = people.find((x) => x.id === nickMap[n]?.id)
+        if (p && n !== p.name && !(p.aliases || []).includes(n)) {
+          const prev = aliasUpdates.find((u) => u.id === p.id)
+          if (prev) prev.aliases.push(n)
+          else aliasUpdates.push({ id: p.id, aliases: [...(p.aliases || []), n] })
+        }
+      }
+      await importCalendarLeaves(payload, aliasUpdates)
+      toast.success(`已匯入 ${payload.length} 筆` + (aliasUpdates.length ? `，記住 ${aliasUpdates.length} 個暱稱` : ''))
+      await onDone()
+    } catch (err) {
+      toast.error('匯入失敗：' + errText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal title={`📅 從日曆匯入請假（${year}）`} onClose={onClose} wide>
+      <div className="flex flex-wrap items-end gap-2 mb-2">
+        <label className="text-xs text-gray-500">從<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={`${input} block`} /></label>
+        <label className="text-xs text-gray-500">到<input type="date" value={to} onChange={(e) => setTo(e.target.value)} className={`${input} block`} /></label>
+        <button className={btnPrimary} onClick={load} disabled={loading}>{loading ? '讀取中…' : '讀取日曆'}</button>
+        <span className="text-[11px] text-gray-400">讀「維興專用」日曆標題含「請假」的行程。標題寫「阿豪請假:特休」「小林請假：病假 2h」會自動帶假別與時數。</span>
+      </div>
+
+      {items && (
+        <div className="flex-1 overflow-auto space-y-3">
+          {nicks.length > 0 && (
+            <div className="border border-gray-200 rounded-lg p-2">
+              <div className="text-xs text-gray-500 mb-1">暱稱對應（匯入後會記到人員的「日曆暱稱」，下次自動對上）</div>
+              <div className="flex flex-wrap gap-2">
+                {nicks.map((n) => (
+                  <label key={n} className={`text-sm flex items-center gap-1 px-2 py-1 rounded-lg border ${nickMap[n].id ? (nickMap[n].guess ? 'border-yellow-300 bg-yellow-50' : 'border-gray-200') : 'border-red-200 bg-red-50'}`}>
+                    <span className="font-medium">{n || '（空白）'}</span>→
+                    <select value={nickMap[n].id} onChange={(e) => setNickMap((m) => ({ ...m, [n]: { id: e.target.value, guess: false } }))}
+                      className="border border-gray-300 rounded px-1 py-0.5 text-sm">
+                      <option value="">略過</option>
+                      {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                    {nickMap[n].guess && <span className="text-[10px] text-yellow-700">猜的</span>}
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {noKind.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-sm bg-blue-50 border border-blue-200 rounded-lg px-2 py-1.5">
+              <span>{noKind.length} 筆標題沒寫假別，全部設為</span>
+              <input list="la-kinds-cal" value={bulkKind} onChange={(e) => setBulkKind(e.target.value)} className={`${input} w-24 py-0.5`} />
+              <datalist id="la-kinds-cal">{KIND_OPTIONS.map((k) => <option key={k} value={k} />)}</datalist>
+              <button className={btn + ' py-1'} onClick={() => setEdit((m) => {
+                const next = { ...m }
+                for (const r of noKind) if (r.accs.some((a) => a.kind === bulkKind)) next[r.it.ev.id] = { ...next[r.it.ev.id], kind: bulkKind }
+                return next
+              })}>套用</button>
+              <span className="text-[11px] text-gray-500">（沒有這個假別額度的人不會套用）</span>
+            </div>
+          )}
+
+          <table className="w-full text-sm border border-gray-200 rounded-lg">
+            <thead><tr className="bg-gray-50 text-xs text-gray-500">
+              <th className="px-2 py-1.5" /><th className="px-2 py-1.5 text-left">日期</th><th className="px-2 py-1.5 text-left">日曆標題</th>
+              <th className="px-2 py-1.5 text-left">人員</th><th className="px-2 py-1.5 text-left">假別</th>
+              <th className="px-2 py-1.5 text-right">時數</th><th className="px-2 py-1.5 text-left">說明</th></tr></thead>
+            <tbody>
+              {rows.length === 0 && <tr><td colSpan={7} className="text-center text-gray-400 py-6">這段期間沒有「請假」行程</td></tr>}
+              {rows.map((r) => {
+                const { it } = r
+                const pName = people.find((p) => p.id === r.pid)?.name
+                return (
+                  <tr key={it.ev.id} className={`border-t border-gray-100 ${r.done ? 'text-gray-400' : ''}`}>
+                    <td className="px-2 py-1 text-center">
+                      <input type="checkbox" checked={r.checked} disabled={!!r.problem}
+                        onChange={(e) => setRow(it.ev.id, { checked: e.target.checked })} />
+                    </td>
+                    <td className="px-2 py-1 whitespace-nowrap">{md(it.date_from)}{it.date_to !== it.date_from && `-${md(it.date_to)}`}
+                      {!it.ev.allDay && it.ev.startTime && <span className="text-[11px] text-gray-400 ml-1">{it.ev.startTime}-{it.ev.endTime}</span>}</td>
+                    <td className="px-2 py-1">{it.ev.summary}</td>
+                    <td className="px-2 py-1 whitespace-nowrap">{pName || <span className="text-red-500">—</span>}</td>
+                    <td className="px-2 py-1">
+                      {!r.done && r.pid ? (
+                        <select value={r.kind} onChange={(e) => setRow(it.ev.id, { kind: e.target.value })}
+                          className={`border rounded px-1 py-0.5 text-sm ${r.kind ? 'border-gray-300' : 'border-red-300 bg-red-50'}`}>
+                          <option value="">未選</option>
+                          {r.accs.map((a) => <option key={a.id} value={a.kind}>{a.kind}</option>)}
+                        </select>
+                      ) : (it.kind || '')}
+                    </td>
+                    <td className="px-2 py-1 text-right">
+                      {!r.done ? (
+                        <input type="number" step="0.5" min="0" value={r.amount} onChange={(e) => setRow(it.ev.id, { amount: e.target.value })}
+                          className="border border-gray-300 rounded px-1 py-0.5 text-sm w-16 text-right" />
+                      ) : it.hours}
+                      {r.acc?.unit === 'day' && <div className="text-[10px] text-gray-400">÷8 存成天</div>}
+                    </td>
+                    <td className="px-2 py-1 text-xs">
+                      {r.problem && <span className={r.done ? 'text-gray-400' : 'text-red-600'}>{r.problem}</span>}
+                      {r.dup && <span className="text-yellow-700">{r.problem ? '；' : ''}表上已有 {fmtEntryDate(r.dup)} {r.dup.amount}（可能重複，預設不勾）</span>}
+                      {!r.done && it.flags.length > 0 && <span className="text-gray-500">{(r.problem || r.dup) ? '；' : ''}{it.flags.join('；')}</span>}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div className="flex items-center gap-2 mt-3">
+        {items && <span className="text-xs text-gray-500">共 {rows.length} 筆請假行程，已匯入 {rows.filter((r) => r.done).length}，這次要匯 {todo.length}</span>}
+        <div className="flex-1" />
+        <button className={btn} onClick={onClose}>取消</button>
+        <button className={btnPrimary} disabled={busy || !todo.length} onClick={doImport}>{busy ? '匯入中…' : `匯入 ${todo.length} 筆`}</button>
       </div>
     </Modal>
   )

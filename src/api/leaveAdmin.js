@@ -1,9 +1,10 @@
 /**
  * 特休管理（全員）API — 直接打 supabase
- * 版本: v1.1
+ * 版本: v1.2
  * 日期: 2026-12-11
  * 檔案: src/api/leaveAdmin.js
  *
+ * v1.2：importCalendarLeaves（日曆匯入）；人員 aliases / resign_date
  * v1.1：自訂勞基法規則 getLawRule / saveLawRule（leave_admin_settings）
  *
  * 資料表：files/leave_admin_tables.sql；user_id 由 DB 預設 auth.uid()，不傳。
@@ -24,8 +25,10 @@ async function run(q) {
 /* ── 人員 ── */
 export const getPeople = () => run(supabase.from(T_P).select('*').order('sort').order('name')).then((d) => d || [])
 
-export const savePerson = ({ id, name, hire_date, sort, active }) => {
+export const savePerson = ({ id, name, hire_date, sort, active, aliases, resign_date }) => {
   const row = { name: name.trim(), hire_date: hire_date || null, sort: sort ?? 0, active: active ?? true }
+  if (aliases !== undefined) row.aliases = aliases
+  if (resign_date !== undefined) row.resign_date = resign_date || null
   return run(id ? supabase.from(T_P).update(row).eq('id', id) : supabase.from(T_P).insert(row))
 }
 
@@ -61,6 +64,15 @@ export const saveEntry = ({ id, account_id, amount, date_from, date_to, date_tex
 }
 
 export const deleteEntry = (id) => run(supabase.from(T_E).delete().eq('id', id))
+
+/**
+ * 日曆匯入：rows = [{ account_id, amount, date_from, date_to, note, cal_event_id }]
+ * aliasUpdates = [{ id, aliases }]（這次在預覽裡指定的暱稱 → 記到人員）
+ */
+export async function importCalendarLeaves(rows, aliasUpdates = []) {
+  for (const u of aliasUpdates) await run(supabase.from(T_P).update({ aliases: u.aliases }).eq('id', u.id))
+  if (rows.length) await run(supabase.from(T_E).insert(rows.map((r) => ({ ...r, date_text: '', seq: 0 }))))
+}
 
 /* ── 新增年度：rows = [{ person_id, kind, unit, total, note }] ── */
 export const createAccounts = (year, rows) =>

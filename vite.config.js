@@ -1,9 +1,10 @@
 /**
  * Vite 設定檔
- * 版本: v2.2 — PWA 排除 Auth 相關路由
- * 日期: 2026-03-16
+ * 版本: v2.3 — 本機 dev 的 /api 轉到線上 Vercel
+ * 日期: 2026-12-11
  * 檔案: vite.config.js
  *
+ * v2.3：server.proxy /api → 線上（vite dev 沒有 serverless，日曆／修正文字在本機原本都拿不到）
  * v2.2：navigateFallbackDenylist 加入 /login，Auth API 排除快取
  * v2.1：加入 PWA 支援
  */
@@ -94,4 +95,7 @@ export default defineConfig({
       }
     })
   ],
+  server: {
+    proxy: { '/api': { target: 'https://field-ops-manager-phi.vercel.app', changeOrigin: true } },
+  },
 })

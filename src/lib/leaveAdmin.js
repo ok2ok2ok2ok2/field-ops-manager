@@ -1,9 +1,10 @@
 /**
  * 特休管理（全員）— 純函式：解析 NAS 特休 xlsx、算剩餘、排匯出版面
- * 版本: v1.1
+ * 版本: v1.2
  * 日期: 2026-12-11
  * 檔案: src/lib/leaveAdmin.js
  *
+ * v1.2：從 Google 日曆匯入請假 — parseLeaveTitle / calEventToLeave / matchPerson（標題判斷人、時數、假別）
  * v1.1：勞基法檢核 lawCheck（法定時數＝曆年按比例，規則表在 lib/leave.js 的 LAW）
  *
  * NAS 版面（☺特休\115 特休.xlsx）：一張工作表＝一年；每人一個 4 欄區塊
@@ -414,3 +415,121 @@ export function lawCheck({ hire_date, year, total, prevLeft, left, yearEnded, la
 /** 年資顯示：0.5 → '滿 6 個月'、3 → '滿 3 年' */
 export const fmtSeniority = (n) => (n === null ? '—' : n === 0 ? '未取得' : n < 1 ? `滿 ${Math.round(n * 12)} 個月` : `滿 ${n} 年`)
 
+
+/* ========== 從 Google 日曆匯入請假（v1.2） ========== */
+// 日曆標題實例（2026 維興專用）：小林請假、阿豪請假0.5h、阿豪請假（2h)、阿豪請假一天、喬：請假、
+//   小陳（請假）、小孟3:30請假；之後約定寫「阿豪請假:特休」帶假別。
+
+export const WORK_BLOCKS = [['08:30', '12:00'], ['13:00', '17:30']]   // 上班時段，一天 8 小時
+const KIND_RE = /(特休|補休|單日育嬰假|育嬰假|家庭照顧假|陪產檢及陪產假|陪產假|產檢假|產假|生理假|病假|事假|公假|婚假|喪假|公傷假|颱風假|防疫假)/
+const toMin = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5)
+const roundHalfUp = (h) => Math.ceil(h * 2 - 1e-9) / 2 || 0   // || 0：別回 -0
+
+/** 標題 → { nick, kind, hours, time, rest } 或 null（不是請假） */
+export function parseLeaveTitle(summary) {
+  const s = String(summary || '').trim()
+  const i = s.indexOf('請假')
+  if (i < 0) return null
+  let head = s.slice(0, i)
+  const tail = s.slice(i + 2)
+  // 「小孟3:30請假」：暱稱後面的時間 = 幾點開始請
+  const tm = head.match(/(\d{1,2})[:：](\d{2})\s*$/)
+  let time = null
+  if (tm) {
+    let h = +tm[1]
+    if (h < 8) h += 12   // 3:30 = 下午
+    time = `${pad(h)}:${tm[2]}`
+    head = head.slice(0, tm.index)
+  }
+  const nick = head.replace(/[\s:：（(）)【】[\]-]+$/g, '').replace(/^[\s（(【[]+/, '').trim()
+  // 假別：「請假:XX」冒號後的字優先，否則找常見假別字
+  const cm = tail.match(/^\s*[:：]\s*([\u4e00-\u9fff]{1,6})/)
+  const colonWord = cm && !/[天時]/.test(cm[1]) ? cm[1] : null
+  const kindM = (head + ' ' + tail).match(KIND_RE)
+  const kind = colonWord ? (colonWord.match(KIND_RE)?.[1] || colonWord) : kindM ? kindM[1] : null
+  let hours = null
+  const hm = tail.match(/(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|小時|時)/i)
+  const dm = tail.match(/(\d+(?:\.\d+)?)\s*天/)
+  if (hm) hours = +hm[1]
+  else if (dm) hours = +dm[1] * 8
+  else if (/一天|全天|整天/.test(tail)) hours = 8
+  else if (/半天/.test(tail)) hours = 4
+  return { nick, kind, hours, time, rest: tail.trim() }
+}
+
+/** 時段跟上班時間重疊幾小時（進位到 0.5） */
+export function workHoursBetween(start, end) {
+  const a = toMin(start); const b = toMin(end)
+  let m = 0
+  for (const [s, e] of WORK_BLOCKS) m += Math.max(0, Math.min(b, toMin(e)) - Math.max(a, toMin(s)))
+  return roundHalfUp(m / 60)
+}
+
+/** 起訖（含）之間的上班日；holidays = twHolidays 的 { 'YYYY-MM-DD': { isHoliday } } */
+export function workdaysBetween(from, to, holidays = {}) {
+  const out = []
+  const d = new Date(`${from}T00:00:00Z`)
+  for (let guard = 0; guard < 400; guard++) {
+    const iso = d.toISOString().slice(0, 10)
+    if (iso > to) break
+    const h = holidays[iso]
+    const weekend = d.getUTCDay() === 0 || d.getUTCDay() === 6
+    if (h ? !h.isHoliday : !weekend) out.push(iso)
+    d.setUTCDate(d.getUTCDate() + 1)
+  }
+  return out
+}
+
+/** 暱稱 → 人員：先比暱稱表（aliases），再比姓名（去掉 小/阿 字首後唯一包含才算，標 guess） */
+export function matchPerson(nick, people) {
+  const n = String(nick || '').trim()
+  if (!n) return null
+  const byAlias = people.filter((p) => (p.aliases || []).includes(n) || p.name === n)
+  if (byAlias.length === 1) return { person: byAlias[0], guess: false }
+  const core = n.replace(/^[小阿老]/, '')
+  if (!core) return null
+  const hits = people.filter((p) => p.name.includes(core))
+  return hits.length === 1 ? { person: hits[0], guess: true } : null
+}
+
+/**
+ * 日曆行程 → 匯入預覽列
+ * ev = api/calendar 的 { id, summary, allDay, startDate, endDate, startTime, endTime }
+ * → { ev, nick, kind, hours, date_from, date_to, flags:[] } 或 null（標題沒有「請假」）
+ */
+export function calEventToLeave(ev, holidays = {}) {
+  const t = parseLeaveTitle(ev.summary)
+  if (!t) return null
+  const flags = []
+  let hours = t.hours
+  if (hours === null) {
+    if (!ev.allDay && ev.startTime && ev.endTime) {
+      hours = workHoursBetween(ev.startTime, ev.endTime)
+      if (!hours) flags.push('時段不在上班時間，請填時數')
+    } else if (t.time) {
+      hours = workHoursBetween(t.time, '17:30')
+      flags.push(`標題寫 ${t.time} 起，算到 17:30`)
+    } else {
+      const days = workdaysBetween(ev.startDate, ev.endDate, holidays)
+      hours = days.length * 8
+      if (!days.length) flags.push('期間沒有上班日，請填時數')
+      else if (ev.endDate !== ev.startDate) flags.push(`${days.length} 個上班日`)
+    }
+  }
+  if (!t.nick) flags.push('標題看不出是誰')
+  return { ev, nick: t.nick, kind: t.kind, hours: hours || null, date_from: ev.startDate, date_to: ev.endDate, flags }
+}
+
+/** 查詢區間切成每段最多 days 天（api/calendar 一次最多 62 天） */
+export function splitRange(from, to, days = 60) {
+  const out = []
+  let s = new Date(`${from}T00:00:00Z`)
+  const end = new Date(`${to}T00:00:00Z`)
+  while (s <= end) {
+    const e = new Date(s); e.setUTCDate(e.getUTCDate() + days - 1)
+    const ee = e > end ? end : e
+    out.push([s.toISOString().slice(0, 10), ee.toISOString().slice(0, 10)])
+    s = new Date(ee); s.setUTCDate(s.getUTCDate() + 1)
+  }
+  return out
+}

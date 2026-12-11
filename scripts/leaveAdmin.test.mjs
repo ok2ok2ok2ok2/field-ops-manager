@@ -190,3 +190,82 @@ test('自訂規則：改成滿 3 個月給 3 天 → 法定時數跟著變', asy
   assert.equal(lawDays(30, { ...LAW, max: 25 }), 25)
   assert.equal(lawDays(30), 30)
 })
+
+/* ── v1.2 日曆匯入 ── */
+import { parseLeaveTitle, workHoursBetween, workdaysBetween, matchPerson, calEventToLeave, splitRange } from '../src/lib/leaveAdmin.js'
+
+test('parseLeaveTitle：日曆實際標題', () => {
+  const p = (s) => { const r = parseLeaveTitle(s); return r && [r.nick, r.kind, r.hours, r.time] }
+  assert.deepEqual(p('小林請假'), ['小林', null, null, null])
+  assert.deepEqual(p('阿豪請假0.5h'), ['阿豪', null, 0.5, null])
+  assert.deepEqual(p('阿豪請假(0.5h)'), ['阿豪', null, 0.5, null])
+  assert.deepEqual(p('阿豪請假（2h)'), ['阿豪', null, 2, null])
+  assert.deepEqual(p('阿豪請假3.5小時'), ['阿豪', null, 3.5, null])
+  assert.deepEqual(p('阿豪請假一天'), ['阿豪', null, 8, null])
+  assert.deepEqual(p('喬：請假'), ['喬', null, null, null])
+  assert.deepEqual(p('小陳（請假）'), ['小陳', null, null, null])
+  assert.deepEqual(p('小孟3:30請假'), ['小孟', null, null, '15:30'])
+  assert.deepEqual(p('阿豪請假:特休'), ['阿豪', '特休', null, null])
+  assert.deepEqual(p('小林請假：病假 2h'), ['小林', '病假', 2, null])
+  assert.deepEqual(p('阿豪請假:特休0.5h'), ['阿豪', '特休', 0.5, null])
+  assert.deepEqual(p('小林請假：一天'), ['小林', null, 8, null])
+  assert.deepEqual(p('小林請假一天病假'), ['小林', '病假', 8, null])
+  assert.deepEqual(p('小林請假：陪考'), ['小林', '陪考', null, null])
+  assert.equal(parseLeaveTitle('現場巡檢'), null)
+})
+
+test('時數：上班時段 08:30-12:00 + 13:00-17:30', () => {
+  assert.equal(workHoursBetween('08:30', '17:30'), 8)
+  assert.equal(workHoursBetween('13:00', '17:30'), 4.5)
+  assert.equal(workHoursBetween('08:30', '12:00'), 3.5)
+  assert.equal(workHoursBetween('16:00', '20:30'), 1.5)
+  assert.equal(workHoursBetween('18:00', '19:00'), 0)
+  assert.equal(workHoursBetween('08:30', '09:00'), 0.5)
+  assert.equal(workHoursBetween('12:00', '17:30'), 4.5)
+  assert.equal(workHoursBetween('15:30', '16:20'), 1)   // 50 分進位 1
+})
+
+test('workdaysBetween：扣週末與國定假日、補班算上班', () => {
+  assert.deepEqual(workdaysBetween('2026-06-26', '2026-06-30'), ['2026-06-26', '2026-06-29', '2026-06-30'])
+  const hol = { '2026-06-19': { isHoliday: true }, '2026-06-20': { isHoliday: false } }
+  assert.deepEqual(workdaysBetween('2026-06-19', '2026-06-21', hol), ['2026-06-20'])
+})
+
+test('matchPerson：暱稱表優先，姓名唯一包含才猜', () => {
+  const people = [
+    { id: 1, name: '林孟怡', aliases: ['小孟'] }, { id: 2, name: '林駿宇', aliases: [] },
+    { id: 3, name: '鄭士豪', aliases: [] }, { id: 4, name: '王巧喬', aliases: [] },
+  ]
+  assert.deepEqual(matchPerson('小孟', people), { person: people[0], guess: false })
+  assert.deepEqual(matchPerson('阿豪', people), { person: people[2], guess: true })
+  assert.deepEqual(matchPerson('喬', people), { person: people[3], guess: true })
+  assert.equal(matchPerson('小林', people), null)       // 兩個姓林 → 不猜
+  assert.equal(matchPerson('小菲', people), null)
+  assert.deepEqual(matchPerson('林駿宇', people), { person: people[1], guess: false })
+})
+
+test('calEventToLeave：整天 / 時段 / 標題時數 / 多日', () => {
+  const base = { id: 'x', allDay: true, startTime: null, endTime: null }
+  let r = calEventToLeave({ ...base, summary: '小林請假', startDate: '2026-01-05', endDate: '2026-01-05' })
+  assert.equal(r.hours, 8); assert.equal(r.date_from, '2026-01-05')
+  r = calEventToLeave({ ...base, summary: '喬請假', startDate: '2026-06-26', endDate: '2026-06-30' })
+  assert.equal(r.hours, 24); assert.match(r.flags[0], /3 個上班日/)
+  r = calEventToLeave({ ...base, summary: '阿豪請假0.5h', startDate: '2026-11-09', endDate: '2026-11-09' })
+  assert.equal(r.hours, 0.5)
+  r = calEventToLeave({ id: 'y', allDay: false, summary: '小林請假', startDate: '2026-01-08', endDate: '2026-01-08', startTime: '13:00', endTime: '17:30' })
+  assert.equal(r.hours, 4.5)
+  r = calEventToLeave({ id: 'z', allDay: false, summary: '阿豪請假1小時', startDate: '2026-05-11', endDate: '2026-05-11', startTime: '18:00', endTime: '19:00' })
+  assert.equal(r.hours, 1)   // 標題時數優先（行程時間是隨便填的）
+  r = calEventToLeave({ id: 'w', allDay: false, summary: '阿豪請假', startDate: '2026-05-11', endDate: '2026-05-11', startTime: '18:00', endTime: '19:00' })
+  assert.equal(r.hours, null); assert.match(r.flags[0], /不在上班時間/)
+  r = calEventToLeave({ ...base, summary: '小孟3:30請假', startDate: '2026-05-14', endDate: '2026-05-14' })
+  assert.equal(r.hours, 2)
+  assert.equal(calEventToLeave({ ...base, summary: '開會', startDate: '2026-05-14', endDate: '2026-05-14' }), null)
+})
+
+test('splitRange：每段最多 60 天', () => {
+  const r = splitRange('2026-01-01', '2026-12-31')
+  assert.equal(r[0][0], '2026-01-01'); assert.equal(r[0][1], '2026-03-01')
+  assert.equal(r.at(-1)[1], '2026-12-31')
+  assert.equal(r.length, 7)
+})

@@ -1,6 +1,7 @@
 -- ============================================================
 -- 特休管理（全員）：leave_admin_people / leave_admin_accounts / leave_admin_entries / leave_admin_settings
--- 版本: v1.1（加 leave_admin_settings：網頁上自訂勞基法特休規則）
+-- 版本: v1.2（人員加 aliases 暱稱、resign_date 離職日；紀錄加 cal_event_id 防日曆重複匯入）
+--       v1.1（加 leave_admin_settings：網頁上自訂勞基法特休規則）
 -- 日期: 2026-12-11
 -- 執行: 自架 Supabase Studio → SQL Editor 整份貼上（可重複執行）
 -- 對應 NAS「☺特休\115 特休.xlsx」：人員 × 年度 × 假別（特休/補休/產檢假…）× 使用紀錄
@@ -78,5 +79,11 @@ CREATE POLICY leave_admin_entries_own ON public.leave_admin_entries FOR ALL TO a
 REVOKE ALL ON public.leave_admin_people, public.leave_admin_accounts, public.leave_admin_entries, public.leave_admin_settings FROM anon;
 GRANT SELECT, INSERT, UPDATE, DELETE
   ON public.leave_admin_people, public.leave_admin_accounts, public.leave_admin_entries, public.leave_admin_settings TO authenticated;
+
+-- v1.2：日曆匯入用
+ALTER TABLE public.leave_admin_people  ADD COLUMN IF NOT EXISTS aliases text[] NOT NULL DEFAULT '{}';   -- 日曆上的暱稱：小林、阿豪
+ALTER TABLE public.leave_admin_people  ADD COLUMN IF NOT EXISTS resign_date date;                      -- 離職日
+ALTER TABLE public.leave_admin_entries ADD COLUMN IF NOT EXISTS cal_event_id text;                     -- 從哪個日曆行程匯入
+CREATE INDEX IF NOT EXISTS leave_admin_entries_cal ON public.leave_admin_entries (cal_event_id) WHERE cal_event_id IS NOT NULL;
 
 NOTIFY pgrst, 'reload schema';
