@@ -1,9 +1,11 @@
 /**
  * 特休紀錄 — 純函式（不碰 supabase）
- * 版本: v1.4
- * 日期: 2026-12-07
+ * 版本: v1.5
+ * 日期: 2026-12-11
  * 檔案: src/lib/leave.js
  *
+ * v1.5：法定天數改查 LAW 表；lawDays/anniversaryPeriod/calendarYearHours 可傳自訂 law（特休管理頁可在網頁上改規則），
+ *       未滿一年的門檻（現行滿半年）也照表算，不再寫死 6 個月
  * v1.4：沒填總數的年度依到職日自動算（曆年制按比例，calendarYearHours）；quotaHours 不再沿用前一年
  * v1.3：每年特休總數改用小時（公司按小時算，遞延時數直接加進去）；fmtHours 以小時為主
  * v1.2：START_YEAR 2027 → 2026，離職當期跨到 2026 時才補得進去
@@ -96,15 +98,32 @@ export function findOverlap(records, rec) {
  * 日工資＝離職前一個月正常工資 ÷ 30（施行細則 24-1），時薪再 ÷ 8。
  */
 
+/**
+ * 勞基法第 38 條特休天數表（程式內建預設；2026-12-11 查：現行為 113-07-31 修正版，
+ * 立法院有「滿 3 個月給 3 天」提案但未三讀）。特休管理頁可另存自訂版（leave_admin_settings）。
+ * table：[滿幾年, 天數]，由小到大，未滿一年用小數（0.5＝6 個月、0.25＝3 個月）；
+ * 滿 extraFrom 年起每年再加 1 天，加到 max 為止。
+ */
+export const LAW = {
+  name: '勞動基準法第 38 條',
+  version: '113-07-31 修正',
+  checkedAt: '2026-12-11',
+  url: 'https://laws.mol.gov.tw/FLAW/FLAWDOC01.aspx?flno=38&id=FL014930',
+  rulesUrl: 'https://laws.mol.gov.tw/FLAW/FLAWDOC01.aspx?id=FL014931&flno=24',
+  table: [[0.5, 3], [1, 7], [2, 10], [3, 14], [5, 15], [10, 16]],
+  extraFrom: 10,
+  max: 30,
+}
+
 /** 滿 n 年（n=0.5 代表滿半年）當年度的法定特休天數 */
-export function lawDays(n) {
-  if (n < 0.5) return 0
-  if (n < 1) return 3
-  if (n < 2) return 7
-  if (n < 3) return 10
-  if (n < 5) return 14
-  if (n < 10) return 15
-  return Math.min(30, 15 + Math.floor(n) - 9)
+export function lawDays(n, law = LAW) {
+  let days = 0
+  for (const [y, d] of law.table) if (n >= y) days = d
+  if (law.extraFrom && n >= law.extraFrom) {
+    const base = law.table.find(([y]) => y === law.extraFrom)?.[1] ?? days
+    days = Math.min(law.max ?? Infinity, base + Math.floor(n) - law.extraFrom)
+  }
+  return days
 }
 
 /** 'YYYY-MM-DD' 加 m 個月；目標月沒有那天就取月底（2/29 → 2/28） */
@@ -119,17 +138,32 @@ export function addMonthsStr(ymd, m) {
 }
 
 /**
- * onDate 落在哪一個週年特休年度
- * → { start, end(不含), seniority(滿幾年), days } ；未滿半年回 null
+ * 依到職日排出各週年特休年度（直到 until 之前開始的為止）
+ * 未滿一年的門檻照 law.table（現行：滿 6 個月～1 年一段）；之後每滿一年一段。
+ * → [{ start, end(不含), seniority, days }]
  */
-export function anniversaryPeriod(hireDate, onDate) {
-  if (!hireDate || !onDate || onDate < addMonthsStr(hireDate, 6)) return null
-  if (onDate < addMonthsStr(hireDate, 12)) {
-    return { start: addMonthsStr(hireDate, 6), end: addMonthsStr(hireDate, 12), seniority: 0.5, days: 3 }
+export function lawPeriods(hireDate, until, law = LAW) {
+  const out = []
+  const sub = law.table.filter(([y]) => y < 1).sort((a, b) => a[0] - b[0])
+  sub.forEach(([y], i) => {
+    const start = addMonthsStr(hireDate, Math.round(y * 12))
+    if (start < until) out.push({ start, end: addMonthsStr(hireDate, Math.round((sub[i + 1]?.[0] ?? 1) * 12)), seniority: y, days: lawDays(y, law) })
+  })
+  for (let n = 1; n < 80; n++) {
+    const start = addMonthsStr(hireDate, n * 12)
+    if (start >= until) break
+    out.push({ start, end: addMonthsStr(hireDate, (n + 1) * 12), seniority: n, days: lawDays(n, law) })
   }
-  let n = 1
-  while (addMonthsStr(hireDate, (n + 1) * 12) <= onDate) n++
-  return { start: addMonthsStr(hireDate, n * 12), end: addMonthsStr(hireDate, (n + 1) * 12), seniority: n, days: lawDays(n) }
+  return out
+}
+
+/**
+ * onDate 落在哪一個週年特休年度
+ * → { start, end(不含), seniority(滿幾年), days } ；還沒取得特休回 null
+ */
+export function anniversaryPeriod(hireDate, onDate, law = LAW) {
+  if (!hireDate || !onDate) return null
+  return lawPeriods(hireDate, addMonthsStr(onDate, 1), law).find((p) => p.start <= onDate && onDate < p.end) || null
 }
 
 /**
@@ -158,19 +192,13 @@ const monthNum = (ymd) => (+ymd.slice(0, 4)) * 12 + (+ymd.slice(5, 7) - 1) + (+y
  * 例 到職 2024-07-01：2026 = 7×½ + 10×½ = 8.5 天、2027 = 10×½ + 14×½ = 12 天（與公司 2026 給 8.5 天一致）。
  * 回傳小時，無條件進位到 0.5；沒到職日回 null。
  */
-export function calendarYearHours(hireDate, year) {
+export function calendarYearHours(hireDate, year, law = LAW) {
   if (!hireDate) return null
   const ys = monthNum(`${year}-01-01`)
   const ye = monthNum(`${year + 1}-01-01`)
-  const periods = [{ s: addMonthsStr(hireDate, 6), e: addMonthsStr(hireDate, 12), days: 3 }]
-  for (let n = 1; n < 60; n++) {
-    const s = addMonthsStr(hireDate, n * 12)
-    if (monthNum(s) >= ye) break
-    periods.push({ s, e: addMonthsStr(hireDate, (n + 1) * 12), days: lawDays(n) })
-  }
   let h = 0
-  for (const p of periods) {
-    const s = monthNum(p.s), e = monthNum(p.e)
+  for (const p of lawPeriods(hireDate, `${year + 1}-01-01`, law)) {
+    const s = monthNum(p.start), e = monthNum(p.end)
     const ov = Math.min(e, ye) - Math.max(s, ys)
     if (ov > 0) h += p.days * HOURS_PER_DAY * ov / (e - s)
   }
